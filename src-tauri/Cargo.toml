@@ -1,0 +1,38 @@
+[package]
+name = "poe2-companion"
+version = "0.1.0"
+description = "Zero-Ban desktop and overlay companion for Path of Exile 2"
+authors = ["PoE 2 Companion Contributors"]
+edition = "2021"
+
+[lib]
+name = "poe2_companion_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+arboard = { version = "3.4", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+thiserror = "2"
+regex = "1"
+chrono = { version = "0.4", features = ["serde"] }
+urlencoding = "2"
+dirs = "6"
+base64 = "0.22"
+flate2 = "1.1"
+quick-xml = "0.42"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
