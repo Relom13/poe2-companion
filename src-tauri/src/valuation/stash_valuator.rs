@@ -75,7 +75,11 @@ impl EconomySnapshot {
 
     /// Fetches public bulk prices (currency, runes, omens, essences, uniques) from poe2scout.
     /// Zero cookies, honest User-Agent, gracefully ignores individual category failures.
-    pub async fn fetch_from_poe2scout(http: &Client, league: &str) -> Self {
+    pub async fn fetch_from_poe2scout(
+        http: &Client,
+        league: &str,
+        user_agent: Option<&str>,
+    ) -> Self {
         let league_enc = urlencoding::encode(league.trim());
         let endpoints = [
             format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Currency"),
@@ -93,30 +97,50 @@ impl EconomySnapshot {
             format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=jewel"),
         ];
 
-        let mut prices = HashMap::new();
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut join_set = tokio::task::JoinSet::new();
+        let ua_owned = user_agent.map(|s| s.to_string());
+
         for url in endpoints {
-            let Ok(resp) = http.get(&url).send().await else {
-                continue;
-            };
-            if !resp.status().is_success() {
-                continue;
-            }
-            let Ok(body) = resp.json::<serde_json::Value>().await else {
-                continue;
-            };
-            let mut items: Vec<&serde_json::Value> = Vec::new();
-            super::currency_rates::collect_item_objects(&body, &mut items);
-            for entry in items {
-                let Some(p) = super::currency_rates::extract_exalted_price(entry) else {
-                    continue;
-                };
-                for key_field in [["text"], ["name"]] {
-                    if let Some(name) = super::currency_rates::get_str_ci(entry, &key_field) {
-                        let k = name.trim().to_ascii_lowercase();
-                        if !k.is_empty() {
-                            prices.insert(k, p);
+            let client = http.clone();
+            let sem = std::sync::Arc::clone(&semaphore);
+            let ua = ua_owned.clone();
+            join_set.spawn(async move {
+                let _permit = sem.acquire_owned().await.ok()?;
+                let mut req = client.get(&url);
+                if let Some(ua) = ua.as_deref() {
+                    req = req.header(reqwest::header::USER_AGENT, ua);
+                }
+                let resp = req.send().await.ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let body = resp.json::<serde_json::Value>().await.ok()?;
+                let mut items: Vec<&serde_json::Value> = Vec::new();
+                super::currency_rates::collect_item_objects(&body, &mut items);
+                let mut local_prices: Vec<(String, f64)> = Vec::new();
+                for entry in items {
+                    let Some(p) = super::currency_rates::extract_exalted_price(entry) else {
+                        continue;
+                    };
+                    for key_field in [["text"], ["name"]] {
+                        if let Some(name) = super::currency_rates::get_str_ci(entry, &key_field) {
+                            let k = name.trim().to_ascii_lowercase();
+                            if !k.is_empty() {
+                                local_prices.push((k, p));
+                            }
                         }
                     }
+                }
+                Some(local_prices)
+            });
+        }
+
+        let mut prices = HashMap::new();
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(Some(local_prices)) = res {
+                for (k, p) in local_prices {
+                    prices.insert(k, p);
                 }
             }
         }
@@ -605,30 +629,7 @@ pub fn score_rare_offline(item: &ParsedItem) -> (u8, Vec<String>) {
 }
 
 fn currency_name_to_exalted(name: &str, rates: &CurrencyRates) -> Option<f64> {
-    let lower = name.trim().to_ascii_lowercase();
-    if lower.contains("exalted orb") {
-        Some(1.0)
-    } else if lower.contains("divine orb") {
-        Some(rates.divine_to_exalted)
-    } else if lower.contains("chaos orb") {
-        Some(rates.chaos_to_exalted)
-    } else if lower.contains("regal orb") {
-        Some(rates.regal_to_exalted)
-    } else if lower.contains("orb of alchemy") {
-        Some(rates.alchemy_to_exalted)
-    } else if lower.contains("vaal orb") {
-        Some(rates.vaal_to_exalted)
-    } else if lower.contains("orb of chance") {
-        Some(rates.chance_to_exalted)
-    } else if lower.contains("orb of augmentation") {
-        Some(rates.aug_to_exalted)
-    } else if lower.contains("orb of transmutation") {
-        Some(rates.transmute_to_exalted)
-    } else if lower.contains("mirror of kalandra") {
-        Some(rates.divine_to_exalted * 800.0)
-    } else {
-        None
-    }
+    rates.price_by_exact_name(name)
 }
 
 pub struct RawStashEntry {
@@ -645,6 +646,7 @@ pub struct RawStashEntry {
 }
 
 /// Evaluates an entire batch of fetched public stash items offline in <5ms (0 extra GGG queries).
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_stash_entries(
     account_name: String,
     league: String,

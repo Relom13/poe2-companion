@@ -26,8 +26,35 @@ import type {
   StashValuationResponse,
   TradeSearchRequest,
   TradeSearchResponse,
+  TradeWhisperEvent,
   ZoneTrackerState,
 } from "../types";
+import type { BuildUpgradeReport } from "../../features/build-guide/components/BuildCompareCard";
+import type { WaystoneSafetyReport } from "../../features/price-checker/components/WaystoneSafetyCard";
+
+export interface ModPoolStatus {
+  schemaVersion: number;
+  patchLabel: string;
+  source: string;
+  overridePath: string;
+  totalGroups: number;
+}
+
+export interface OAuthStatus {
+  connected: boolean;
+  accountName: string | null;
+  scopes: string[];
+  expiresAt: string | null;
+  hasClientId: boolean;
+}
+
+export interface PrivateStashTab {
+  id: string;
+  name: string;
+  tabType: string;
+  index: number;
+  itemsCount?: number | null;
+}
 
 export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
@@ -64,10 +91,13 @@ export const api = {
     invoke<void>("save_stash_valuation_state", { snapshot }),
   clearStashValuationState: () => invoke<void>("clear_stash_valuation_state"),
   toggleOverlayWindow: () => invoke<boolean>("toggle_overlay_window"),
+  showOverlayWindow: () => invoke<void>("show_overlay_window"),
   showMainWindow: () => invoke<void>("show_main_window"),
   setDisplayMode: (mode: DisplayMode) => invoke<void>("set_display_mode", { mode }),
   openOfficialTradeUrl: (url: string) =>
     invoke<void>("open_official_trade_url", { url }),
+  openExternalUrl: (url: string) =>
+    invoke<void>("open_external_url", { url }),
   analyzeItemCrafting: (item: ParsedItem, league: string, buildFocus?: string) =>
     invoke<CraftingAnalysis>("analyze_item_crafting", { item, league, buildFocus }),
   planCraftingRoutes: (params: {
@@ -96,6 +126,7 @@ export const api = {
     item: ParsedItem;
     league: string;
     targetGroupIds: string[];
+    minTier?: number | null;
   }) => invoke<TradeSearchResponse>("check_finished_craft_market", params),
   importPob2Code: (code: string, title?: string) =>
     invoke<BuildLibraryState>("import_pob2_code", { code, title }),
@@ -111,6 +142,25 @@ export const api = {
   getZoneTrackerState: () => invoke<ZoneTrackerState>("get_zone_tracker_state"),
   resolveGemIcons: (gemNames: string[]) =>
     invoke<Record<string, string>>("resolve_gem_icons", { gemNames }),
+  resolveItemIcons: (
+    items: Array<{ key: string; name: string; baseType: string; rarity: string }>
+  ) => invoke<Record<string, string>>("resolve_item_icons", { items }),
+  loadPassiveTreeData: (treeVersion?: string, forceRefresh?: boolean) =>
+    invoke<import("../types").PassiveTreeDataset>("load_passive_tree_data", {
+      treeVersion,
+      forceRefresh,
+    }),
+  compareItemWithActiveBuild: (item: ParsedItem) =>
+    invoke<BuildUpgradeReport | null>("compare_item_with_active_build", { item }),
+  evaluateWaystoneSafety: (item: ParsedItem) =>
+    invoke<WaystoneSafetyReport | null>("evaluate_waystone_safety", { item }),
+  getModPoolStatus: () => invoke<ModPoolStatus>("get_mod_pool_status"),
+  reloadModPoolOverride: () => invoke<ModPoolStatus>("reload_mod_pool_override"),
+  getOAuthStatus: () => invoke<OAuthStatus>("get_oauth_status"),
+  connectGggOauth: () => invoke<OAuthStatus>("connect_ggg_oauth"),
+  disconnectGggOauth: () => invoke<OAuthStatus>("disconnect_ggg_oauth"),
+  fetchOauthPrivateStashTabs: (league: string) =>
+    invoke<PrivateStashTab[]>("fetch_oauth_private_stash_tabs", { league }),
   hideCurrentWindow: () => getCurrentWindow().hide(),
 };
 
@@ -176,4 +226,12 @@ export function emitOverlayBuildFocus(): Promise<void> {
 
 export function onOverlayBuildFocus(handler: () => void): Promise<UnlistenFn> {
   return listen("poe2://overlay-focus-build", () => handler());
+}
+
+export function onTradeWhisper(
+  handler: (whisper: TradeWhisperEvent) => void
+): Promise<UnlistenFn> {
+  return listen<TradeWhisperEvent>("poe2://trade-whisper", (event) =>
+    handler(event.payload)
+  );
 }

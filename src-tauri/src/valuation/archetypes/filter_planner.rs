@@ -157,12 +157,14 @@ pub fn build_smart_filter_plan(
     let category_filter = map_item_class_to_trade_category(&item.item_class).map(String::from);
     // Buyers search Rare gear by slot category ("Boots", "Rings") rather than exact base subtype,
     // except for special implicit bases (Breach Ring, Dualstring Bow, Solar Amulet, Sceptres).
-    // Also search clipboard Magic equipment by category when name == base_type (e.g. "Sparking Attuned Wand").
+    // Also search clipboard Magic equipment by category when name == base_type (e.g. "Sparking Attuned Wand"),
+    // except on high-iLvl (>= 78) Magic crafting bases where the exact base matters.
     let prefer_category_over_base = category_filter.is_some()
         && ((item.rarity == ItemRarity::Rare
             && !is_special_implicit_base(&item.base_type)
             && !item.item_class.eq_ignore_ascii_case("Sceptres"))
             || (item.rarity == ItemRarity::Magic
+                && item.item_level.unwrap_or(0) < 78
                 && item.name.eq_ignore_ascii_case(&item.base_type)
                 && !is_special_implicit_base(&item.base_type)));
 
@@ -173,7 +175,11 @@ pub fn build_smart_filter_plan(
     } else {
         None
     };
-    let use_exact_unique = item.rarity == ItemRarity::Unique;
+    let is_unid_unique = item.rarity == ItemRarity::Unique && item.flags.unidentified;
+    let use_exact_unique = item.rarity == ItemRarity::Unique && !is_unid_unique;
+    if is_unid_unique {
+        rarity_filter = Some("unique".to_string());
+    }
     let mut min_item_level: Option<u32> = None;
     let mut min_quality: Option<u32> = if has_exceptional_quality {
         item.quality.map(|q| q as u32)
@@ -271,17 +277,17 @@ pub fn build_smart_filter_plan(
         }
         ItemArchetype::RareArmour => {
             if let Some(es) = item.defences.energy_shield {
-                if es >= 120 {
+                if es >= 60 {
                     min_energy_shield = Some(((es as f64) * 0.88).floor() as u32);
                 }
             }
             if let Some(ev) = item.defences.evasion {
-                if ev >= 250 {
+                if ev >= 120 {
                     min_evasion = Some(((ev as f64) * 0.88).floor() as u32);
                 }
             }
             if let Some(ar) = item.defences.armour {
-                if ar >= 250 {
+                if ar >= 120 {
                     min_armour = Some(((ar as f64) * 0.88).floor() as u32);
                 }
             }
@@ -409,7 +415,7 @@ pub fn build_smart_filter_plan(
                 rare_candidates.push((idx, final_score));
             }
         }
-        rare_candidates.sort_by(|a, b| b.1.cmp(&a.1));
+        rare_candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
         rare_candidates.truncate(4);
     }
 
@@ -435,7 +441,7 @@ pub fn build_smart_filter_plan(
                     }
                 }
             }
-            special_top_candidates.sort_by(|a, b| b.1.cmp(&a.1));
+            special_top_candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
             special_top_candidates.truncate(3);
         }
         ItemArchetype::EndgameTablet => {
@@ -446,7 +452,7 @@ pub fn build_smart_filter_plan(
                     special_top_candidates.push((idx, s, rec_min, is_bp, "Tablet Reward".to_string()));
                 }
             }
-            special_top_candidates.sort_by(|a, b| b.1.cmp(&a.1));
+            special_top_candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
             special_top_candidates.truncate(3);
         }
         ItemArchetype::EndgameWaystone => {
@@ -457,7 +463,7 @@ pub fn build_smart_filter_plan(
                     special_top_candidates.push((idx, s, rec_min, is_bp, "Map Reward".to_string()));
                 }
             }
-            special_top_candidates.sort_by(|a, b| b.1.cmp(&a.1));
+            special_top_candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
             special_top_candidates.truncate(3);
         }
         _ => {}

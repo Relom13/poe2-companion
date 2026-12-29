@@ -162,7 +162,14 @@ fn sum_local_defence_inc(item: &ParsedItem, keyword: &str) -> (f64, f64) {
     let mut rune_inc = 0.0;
     for m in &item.modifiers {
         let norm = m.normalized_text.to_ascii_lowercase();
-        if norm.contains("increased") && norm.contains(keyword) {
+        if norm.contains("increased")
+            && norm.contains(keyword)
+            && !norm.contains("recharge rate")
+            && !norm.contains("armour break")
+            && !norm.contains("if you have been hit")
+            && !norm.contains("from equipped shield")
+            && !norm.contains("faster start")
+        {
             let val = m.primary_value.unwrap_or(0.0);
             if m.kind == ModifierKind::Rune {
                 rune_inc += val;
@@ -199,7 +206,10 @@ fn project_poe2_stat(
 
 /// Computes finished (+20% Quality + full standard Iron Runes) projections for uncorrupted gear.
 pub fn compute_finished_projection(item: &ParsedItem) -> Option<FinishedStatProjection> {
-    if item.flags.corrupted || matches!(item.rarity, ItemRarity::Unique | ItemRarity::Currency | ItemRarity::Gem | ItemRarity::Quest) {
+    if item.flags.corrupted
+        || item.flags.mirrored
+        || matches!(item.rarity, ItemRarity::Unique | ItemRarity::Currency | ItemRarity::Gem | ItemRarity::Quest)
+    {
         return None;
     }
 
@@ -354,20 +364,24 @@ fn suggest_greater_essence_candidates(item: &ParsedItem) -> (&'static str, &'sta
         || cls.contains("foci")
     {
         (
-            "Greater Essence of Enhancement / Body / Mind",
-            &["Greater Essence of Enhancement", "Greater Essence of Body"],
+            "Greater Essence of Enhancement / the Body / the Mind",
+            &[
+                "Greater Essence of Enhancement",
+                "Greater Essence of the Body",
+                "Greater Essence of the Mind",
+            ],
         )
     } else if is_martial_weapon(&item.item_class) {
         (
-            "Greater Essence of Abrasion / Electricity / Flaring",
-            &["Greater Essence of Abrasion", "Greater Essence of Electricity"],
+            "Greater Essence of Torment / Electricity / Flames",
+            &["Greater Essence of Torment", "Greater Essence of Electricity"],
         )
     } else {
         (
             "Greater Essence matching your target build stat",
             &[
-                "Greater Essence of Mind",
-                "Greater Essence of Body",
+                "Greater Essence of the Mind",
+                "Greater Essence of the Body",
                 "Greater Essence of Electricity",
             ],
         )
@@ -422,9 +436,9 @@ fn lookup_min_live_snapshot_price(
                 "Greater Essence of Electricity" => "Greater Essence of Electricity",
                 "Greater Essence of Sorcery" => "Greater Essence of Sorcery",
                 "Greater Essence of Enhancement" => "Greater Essence of Enhancement",
-                "Greater Essence of Body" => "Greater Essence of Body",
-                "Greater Essence of Abrasion" => "Greater Essence of Abrasion",
-                "Greater Essence of Mind" => "Greater Essence of Mind",
+                "Greater Essence of the Body" => "Greater Essence of the Body",
+                "Greater Essence of Torment" => "Greater Essence of Torment",
+                "Greater Essence of the Mind" => "Greater Essence of the Mind",
                 "Omen of Sinistral Erasure" => "Omen of Sinistral Erasure",
                 "Omen of Sinistral Annulment" => "Omen of Sinistral Annulment",
                 "Omen of Dextral Erasure" => "Omen of Dextral Erasure",
@@ -559,7 +573,7 @@ pub fn analyze_craft_potential_with_economy(
         .iter()
         .filter(|m| m.is_fractured && is_strong_affix(m))
         .collect();
-    if !strong_fractured.is_empty() && !item.flags.corrupted {
+    if !strong_fractured.is_empty() && !item.flags.corrupted && !item.flags.mirrored {
         score = score.max(90);
         let first = strong_fractured[0];
         let tier_tag = first
@@ -580,7 +594,7 @@ pub fn analyze_craft_potential_with_economy(
     }
 
     // 3. Greater Essence Magic Starter (clean high-iLvl Magic with T1/T2/Breakpoint)
-    if item.rarity == ItemRarity::Magic && !item.flags.corrupted {
+    if item.rarity == ItemRarity::Magic && !item.flags.corrupted && !item.flags.mirrored {
         let ilvl_ok = item.item_level.unwrap_or(0) >= 78;
         let has_strong = item.modifiers.iter().any(|m| m.kind != ModifierKind::Implicit && is_strong_affix(m));
         if ilvl_ok && has_strong {
@@ -632,7 +646,7 @@ pub fn analyze_craft_potential_with_economy(
     }
 
     // 4 & 5. Rare-only Open-Slot Synergy & Sinistral/Dextral Omen Split
-    if item.rarity == ItemRarity::Rare && !item.flags.corrupted {
+    if item.rarity == ItemRarity::Rare && !item.flags.corrupted && !item.flags.mirrored {
         let open_p = item.open_prefixes.unwrap_or(0);
         let open_s = item.open_suffixes.unwrap_or(0);
         let total_open = open_p + open_s;
@@ -1004,8 +1018,10 @@ Item Level: 82
 
     #[test]
     fn uses_live_economy_costs_and_gates_expensive_greater_essences() {
-        let mut rates = CurrencyRates::default();
-        rates.chaos_to_exalted = 3.0;
+        let rates = CurrencyRates {
+            chaos_to_exalted: 3.0,
+            ..Default::default()
+        };
         let mut snap = EconomySnapshot::default();
         snap.unit_prices_exalted
             .insert("artificer's orb".to_string(), 0.8);

@@ -102,6 +102,8 @@ pub struct DynamicRateLimiter {
     last_policy: String,
     buckets: BTreeMap<String, PolicyBucket>,
     endpoint_policies: [Option<String>; 3],
+    in_flight: [u32; 3],
+    recent_400_timestamps: VecDeque<Instant>,
     global_blocked_until: Option<Instant>,
     consecutive_client_errors: u32,
     last_updated: Option<String>,
@@ -115,6 +117,8 @@ impl Default for DynamicRateLimiter {
             last_policy: "default".to_string(),
             buckets: BTreeMap::new(),
             endpoint_policies: [None, None, None],
+            in_flight: [0, 0, 0],
+            recent_400_timestamps: VecDeque::new(),
             global_blocked_until: None,
             consecutive_client_errors: 0,
             last_updated: None,
@@ -171,8 +175,18 @@ impl DynamicRateLimiter {
         let now = Instant::now();
         let mut wait = self.global_wait_secs(now);
         let key = self.policy_key_for(kind);
+        let in_flight = self.in_flight[Self::endpoint_idx(kind)];
         if let Some(bucket) = self.buckets.get(&key) {
             wait = wait.max(bucket.remaining_wait_secs(now));
+            if wait == 0 && in_flight > 0 {
+                let would_exceed = bucket
+                    .rules
+                    .iter()
+                    .any(|r| r.max_hits > 0 && r.current_hits + in_flight >= r.max_hits);
+                if would_exceed {
+                    wait = 2;
+                }
+            }
         }
         if wait > 0 {
             Err(wait)
@@ -196,6 +210,17 @@ impl DynamicRateLimiter {
 
     pub fn mark_request_started(&mut self) {
         self.last_request_at = Some(Instant::now());
+    }
+
+    pub fn mark_request_started_for(&mut self, kind: EndpointKind) {
+        let idx = Self::endpoint_idx(kind);
+        self.in_flight[idx] = self.in_flight[idx].saturating_add(1);
+        self.last_request_at = Some(Instant::now());
+    }
+
+    pub fn mark_request_finished_for(&mut self, kind: EndpointKind) {
+        let idx = Self::endpoint_idx(kind);
+        self.in_flight[idx] = self.in_flight[idx].saturating_sub(1);
     }
 
     pub fn snapshot(&self) -> RateLimitSnapshot {
@@ -274,6 +299,10 @@ impl DynamicRateLimiter {
     ) {
         let now = Instant::now();
         self.last_updated = Some(chrono::Utc::now().to_rfc3339());
+        if let Some(kind) = endpoint {
+            let idx = Self::endpoint_idx(kind);
+            self.in_flight[idx] = self.in_flight[idx].saturating_sub(1);
+        }
 
         let header_policy = headers
             .get("x-rate-limit-policy")
@@ -326,11 +355,11 @@ impl DynamicRateLimiter {
                     } else if rule.current_hits >= rule.max_hits {
                         // Already at GGG's ceiling from prior/external hits (unknown expiry):
                         // cap fallback at 60s instead of locking out half a long window (e.g. 600s).
-                        ((rule.period_secs + 1) / 2).clamp(20, 60)
+                        rule.period_secs.div_ceil(2).clamp(20, 60)
                     } else {
                         // 1 hit of safety margin still remains from prior/external hits:
                         // cap fallback at 25s so one safe probe can refresh GGG's live state.
-                        ((rule.period_secs + 1) / 2).clamp(15, 25)
+                        rule.period_secs.div_ceil(2).clamp(15, 25)
                     };
                     max_needed_wait = max_needed_wait.max(wait);
                 }
@@ -339,6 +368,22 @@ impl DynamicRateLimiter {
                 bucket.extend_block(now, max_needed_wait);
             }
             bucket.rules = parsed_rules;
+        }
+
+        if status_code == 400 {
+            let window = Duration::from_secs(60);
+            while let Some(&front) = self.recent_400_timestamps.front() {
+                if now.saturating_duration_since(front) > window {
+                    self.recent_400_timestamps.pop_front();
+                } else {
+                    break;
+                }
+            }
+            self.recent_400_timestamps.push_back(now);
+            if self.recent_400_timestamps.len() > 4 {
+                // Preventive short cooldown even for escalated complexity 400s
+                self.extend_global_block(now, 15);
+            }
         }
 
         if status_code == 429 {
@@ -533,7 +578,7 @@ mod tests {
         margin_headers.insert("x-rate-limit-ip-state", HeaderValue::from_static("29:1200:0"));
         rl.record_response_for(Some(EndpointKind::Search), 200, &margin_headers);
         let wait_margin = rl.check_can_send_for(EndpointKind::Search).unwrap_err();
-        assert!(wait_margin >= 15 && wait_margin <= 25, "got {wait_margin}s");
+        assert!((15..=25).contains(&wait_margin), "got {wait_margin}s");
 
         // Case 2: At ceiling (30/30) without local history -> capped at <= 60s
         let mut rl_ceiling = DynamicRateLimiter::default();
@@ -541,7 +586,7 @@ mod tests {
         ceiling_headers.insert("x-rate-limit-ip-state", HeaderValue::from_static("30:1200:0"));
         rl_ceiling.record_response_for(Some(EndpointKind::Search), 200, &ceiling_headers);
         let wait_ceiling = rl_ceiling.check_can_send_for(EndpointKind::Search).unwrap_err();
-        assert!(wait_ceiling >= 20 && wait_ceiling <= 60, "got {wait_ceiling}s");
+        assert!((20..=60).contains(&wait_ceiling), "got {wait_ceiling}s");
 
         // Case 3: Real GGG active penalty (600s) -> obeyed in full without capping
         let mut rl_penalty = DynamicRateLimiter::default();
@@ -550,5 +595,38 @@ mod tests {
         rl_penalty.record_response_for(Some(EndpointKind::Search), 429, &penalty_headers);
         let wait_penalty = rl_penalty.check_can_send_for(EndpointKind::Search).unwrap_err();
         assert!(wait_penalty >= 600, "got {wait_penalty}s");
+    }
+
+    #[test]
+    fn sliding_window_400_cooldown_and_in_flight_tracking() {
+        let headers = HeaderMap::new();
+        let mut rl = DynamicRateLimiter::default();
+
+        for _ in 0..4 {
+            rl.record_response_with_options(Some(EndpointKind::Search), 400, &headers, false);
+        }
+        assert!(rl.check_can_send_for(EndpointKind::Search).is_ok());
+
+        // 5th HTTP 400 within 60s trips preventive cooldown even if escalated
+        rl.record_response_with_options(Some(EndpointKind::Search), 400, &headers, false);
+        assert!(rl.check_can_send_for(EndpointKind::Search).is_err());
+
+        // In-flight tracking prevents concurrent bursts from breaching max_hits
+        let mut rl2 = DynamicRateLimiter::default();
+        let mut h = HeaderMap::new();
+        h.insert(
+            "x-rate-limit-policy",
+            HeaderValue::from_static("trade-search-request-limit"),
+        );
+        h.insert("x-rate-limit-rules", HeaderValue::from_static("Ip"));
+        h.insert("x-rate-limit-ip", HeaderValue::from_static("5:10:60"));
+        h.insert("x-rate-limit-ip-state", HeaderValue::from_static("3:10:0"));
+        rl2.record_response_for(Some(EndpointKind::Search), 200, &h);
+        assert!(rl2.check_can_send_for(EndpointKind::Search).is_ok());
+        rl2.mark_request_started_for(EndpointKind::Search);
+        rl2.mark_request_started_for(EndpointKind::Search);
+        assert!(rl2.check_can_send_for(EndpointKind::Search).is_err());
+        rl2.mark_request_finished_for(EndpointKind::Search);
+        assert!(rl2.check_can_send_for(EndpointKind::Search).is_ok());
     }
 }

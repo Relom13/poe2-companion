@@ -46,7 +46,13 @@ This companion treats the PoE 2 client as a completely isolated black box:
 - **Endgame Polish & Craft vs. Buy:** Recommends Catalysts, Runes/Soul Cores, and Vaal Orb risk/reward, and compares expected craft cost against live Trade2 finished-item listings.
 - **Overlay Crafting Card:** Compact in-game crafting guidance right inside the Overlay popup.
 
-### 4. Persistent Item History
+### 4. Build & Leveling Guide
+- **Offline PoB2 & `.build` Importer:** Decodes Path of Building 2 export codes (`URL-safe Base64 -> Zlib -> XML`), raw PoB2 XML, and PoE 2 `.build` JSON files 100% offline in Rust.
+- **Interactive 2D Passive Tree Canvas & Step Scrubber:** Smooth 60 FPS pan/zoom passive tree viewer with allocated pathing, spec-to-spec node diffs, node search, and step-by-step leveling timeline.
+- **Paper-Doll Gear & Gem Links:** Visual gem socket links and 15-slot equipment Paper-Doll + Ledger with locally cached artwork and 1-click Send to Price Checker / Crafting (zero OS clipboard writes).
+- **Shared Read-Only `Client.txt` Zone Tracker & Overlay Card:** Optional passive `Client.txt` / `LatestClient.txt` watcher opened with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` to highlight permanent campaign rewards (Spirit, Passives, Resistances) in the Dashboard and Overlay.
+
+### 5. Persistent Item History
 - Automatically saves up to 25 recently copied items to disk (`item_history.json`) so your inspection history persists across restarts, with one-click re-inspection or jump to Crafting.
 
 ---
@@ -55,7 +61,7 @@ This companion treats the PoE 2 client as a completely isolated black box:
 
 - **Phase 1 (Completed):** Core Tauri v2 dual-window app, automated Zero-Ban audit, passive clipboard listener, PoE 2 English item parser, dynamic Trade2 API client with rate-limiter & disk cache, Price Checker, Stash Valuator, and persistent Item History.
 - **Phase 2 (Completed):** Full PoE 2 Crafting Assistant (17-class mod pool, `ilvl` breakpoints, Route Planner, Interactive Simulator, Monte Carlo, Endgame Polish, Craft vs. Buy, and Overlay Crafting Card).
-- **Phase 3 (Next):** **Build & Leveling Guide** — Offline Path of Building 2 (`PoB2`) build code decoder (`URL-safe Base64 -> Zlib -> XML`) for leveling trees, notable passives, and gem setups in Dashboard + Overlay, plus optional shared read-only `Client.txt` zone tracking.
+- **Phase 3 (Completed):** Build & Leveling Guide (Offline `PoB2` & `.build` decoder, interactive 2D Passive Tree canvas, Paper-Doll gear & gem links, Overlay Build Card, and optional shared read-only `Client.txt` zone & permanent-reward tracking).
 
 ---
 

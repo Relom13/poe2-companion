@@ -6,9 +6,13 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::AppState;
 use crate::build_guide::{
-    decode_pob2_code, detect_poe2_client_log, poe2_campaign_milestones, resolve_gem_icons_batch,
-    save_library, BuildLibraryState, CampaignMilestone, SavedBuildEntry, ZoneTrackerState,
+    compare_item_against_build, decode_pob2_code, detect_poe2_client_log,
+    load_passive_tree_dataset, poe2_campaign_milestones, resolve_gem_icons_batch,
+    resolve_item_icons_batch, save_library, BuildLibraryState, BuildUpgradeReport,
+    CampaignMilestone, ItemIconQuery, PassiveTreeDataset, SavedBuildEntry, ZoneTrackerState,
 };
+use crate::parser::ParsedItem;
+use crate::valuation::WaystoneSafetyReport;
 
 pub const EVENT_BUILD_LIBRARY_UPDATED: &str = "poe2://build-library-updated";
 
@@ -183,4 +187,57 @@ pub async fn resolve_gem_icons(
 ) -> Result<HashMap<String, String>, String> {
     let ua = state.config.read().await.user_agent();
     Ok(resolve_gem_icons_batch(gem_names, &ua).await)
+}
+
+#[tauri::command]
+pub async fn resolve_item_icons(
+    state: State<'_, AppState>,
+    items: Vec<ItemIconQuery>,
+) -> Result<HashMap<String, String>, String> {
+    let ua = state.config.read().await.user_agent();
+    Ok(resolve_item_icons_batch(items, &ua).await)
+}
+
+#[tauri::command]
+pub async fn load_passive_tree_data(
+    state: State<'_, AppState>,
+    tree_version: Option<String>,
+    force_refresh: Option<bool>,
+) -> Result<PassiveTreeDataset, String> {
+    let ua = state.config.read().await.user_agent();
+    load_passive_tree_dataset(tree_version, force_refresh.unwrap_or(false), &ua).await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn compare_item_with_active_build(
+    item: ParsedItem,
+    state: State<'_, AppState>,
+) -> Result<Option<BuildUpgradeReport>, String> {
+    let lib = state.build_library.read().await;
+    let entry = lib
+        .active_build_id
+        .as_deref()
+        .and_then(|id| lib.builds.iter().find(|b| b.id == id))
+        .or_else(|| lib.builds.first());
+    Ok(entry.and_then(|e| compare_item_against_build(&item, &e.title, &e.build)))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn evaluate_waystone_safety(
+    item: ParsedItem,
+    state: State<'_, AppState>,
+) -> Result<Option<WaystoneSafetyReport>, String> {
+    let lib = state.build_library.read().await;
+    let active_build = lib
+        .active_build_id
+        .as_deref()
+        .and_then(|id| lib.builds.iter().find(|b| b.id == id))
+        .or_else(|| lib.builds.first())
+        .map(|e| &e.build);
+    let cfg = state.config.read().await;
+    Ok(crate::valuation::waystone_safety::evaluate_waystone_safety(
+        &item,
+        active_build,
+        &cfg.waystone_hazard_profile,
+    ))
 }

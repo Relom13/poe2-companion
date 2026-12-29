@@ -231,7 +231,7 @@ pub fn match_milestones_for_zone(zone_name: &str) -> Vec<CampaignMilestone> {
         .into_iter()
         .filter(|m| {
             let m_norm = normalize_zone(&m.zone);
-            m_norm == norm || norm.contains(&m_norm) || m_norm.contains(&norm)
+            m_norm == norm
         })
         .collect()
 }

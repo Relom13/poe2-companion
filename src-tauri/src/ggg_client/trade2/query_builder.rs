@@ -196,6 +196,12 @@ pub(crate) fn build_trade_payload_at_level(
             serde_json::json!({ "option": if corrupted { "true" } else { "false" } }),
         );
     }
+    if let Some(identified) = req.identified {
+        misc.insert(
+            "identified".into(),
+            serde_json::json!({ "option": if identified { "true" } else { "false" } }),
+        );
+    }
     if !misc.is_empty() {
         filters.insert("misc_filters".into(), serde_json::json!({ "filters": misc }));
     }
@@ -286,6 +292,8 @@ mod tests {
             min_evasion: None,
             min_energy_shield: None,
             corrupted: Some(false),
+            identified: None,
+            exclude_seller_account: None,
             status_option: "securable".to_string(),
             min_price_divine: None,
             sort_price_desc: false,
@@ -331,6 +339,8 @@ mod tests {
             min_evasion: None,
             min_energy_shield: None,
             corrupted: Some(false),
+            identified: None,
+            exclude_seller_account: None,
             status_option: "securable".to_string(),
             min_price_divine: None,
             sort_price_desc: false,
@@ -409,6 +419,8 @@ mod tests {
             min_evasion: None,
             min_energy_shield: None,
             corrupted: None,
+            identified: None,
+            exclude_seller_account: None,
             status_option: "securable".to_string(),
             min_price_divine: None,
             sort_price_desc: false,

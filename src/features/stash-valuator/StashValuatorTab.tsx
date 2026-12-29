@@ -1,26 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  Archive,
   CheckCircle2,
   Clock,
   Database,
   Grid,
   Layers,
   List,
-  Loader2,
   Play,
-  Search,
-  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
 import { api, emitStashPickList } from "../../core/bridge/tauriBridge";
 import { useStashQueue } from "./hooks/useStashQueue";
+import { StashControlBar } from "./components/StashControlBar";
 import { StashTableView } from "./components/StashTableView";
 import { StashGridView } from "./components/StashGridView";
 import { formatRelativeAge, isTimestampStale } from "./components/ItemModsList";
+import { formatExaltedEquivalent } from "./utils/stashSync";
 import type {
   OverlayPickListItem,
   ParsedItem,
@@ -134,6 +132,7 @@ export function StashValuatorTab({
     handleStopQueue,
   } = useStashQueue({
     league,
+    accountName,
     result,
     selectedTab,
     livePrices,
@@ -159,12 +158,35 @@ export function StashValuatorTab({
     });
   }, [result, selectedTab, filterMode, livePrices, activeThreshold, priceBasis]);
 
-  const { tabTotalExalted, skippedVendorCount } = useMemo(() => {
+  const {
+    tabTotalExalted,
+    skippedVendorCount,
+    tabHighValueAlertsCount,
+    tabActionNeededCount,
+    tabInstantPricedCount,
+    tabDivineRate,
+  } = useMemo(() => {
     let total = 0;
     let skipped = 0;
+    let alerts = 0;
+    let action = 0;
+    let instant = 0;
+    let divRate = 100;
     const scope = result?.items ?? [];
     for (const it of scope) {
       if (selectedTab !== "__ALL__" && it.stashName !== selectedTab) continue;
+      if (it.status === "highValueAlert") {
+        alerts += 1;
+        action += 1;
+      } else if (it.status === "needsTradeCheck") {
+        action += 1;
+      } else if (it.status === "instantPriced") {
+        instant += 1;
+      }
+      const live = livePrices[it.listingId];
+      if (live?.divineRateUsed && live.divineRateUsed > 0) {
+        divRate = live.divineRateUsed;
+      }
       const val = getItemValueExalted(it);
       if (val === null) continue;
       if (activeThreshold > 0 && val < activeThreshold) {
@@ -173,7 +195,14 @@ export function StashValuatorTab({
       }
       total += val;
     }
-    return { tabTotalExalted: total, skippedVendorCount: skipped };
+    return {
+      tabTotalExalted: total,
+      skippedVendorCount: skipped,
+      tabHighValueAlertsCount: alerts,
+      tabActionNeededCount: action,
+      tabInstantPricedCount: instant,
+      tabDivineRate: divRate,
+    };
   }, [result, selectedTab, livePrices, activeThreshold, priceBasis]);
 
   const queueCounts = useMemo(() => {
@@ -193,11 +222,13 @@ export function StashValuatorTab({
 
   const gridSize = useMemo(() => {
     let maxCoord = 11;
-    for (const it of filteredItems) {
+    const scope = result?.items ?? [];
+    for (const it of scope) {
+      if (selectedTab !== "__ALL__" && it.stashName !== selectedTab) continue;
       maxCoord = Math.max(maxCoord, it.x + it.w - 1, it.y + it.h - 1);
     }
     return maxCoord > 11 ? 24 : 12;
-  }, [filteredItems]);
+  }, [result, selectedTab]);
 
   const handleSendToOverlay = async () => {
     if (!result) return;
@@ -246,7 +277,7 @@ export function StashValuatorTab({
       gridSize,
       items: picks,
     });
-    await api.toggleOverlayWindow().catch(() => {});
+    await api.showOverlayWindow().catch(() => {});
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -261,138 +292,22 @@ export function StashValuatorTab({
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       {/* Header & Controls */}
-      <div className="rounded-xl border border-stone-800 bg-stone-900/50 p-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Archive className="h-4 w-4 text-amber-400" />
-              <h2 className="text-base font-bold text-stone-100">
-                Public Stash Valuator (Dump Tab Scanner)
-              </h2>
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                <ShieldCheck className="h-2.5 w-2.5" /> Zero-Ban Public API
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-stone-400">
-              Put loot in a <strong>Public</strong> stash tab (e.g. set tab price to{" "}
-              <code className="text-amber-300">999 Divine</code> so nobody buys it), wait ~1 min for
-              GGG to index it, then scan your account. Currency &amp; Uniques price in 0 extra
-              queries; Chance bases, Exceptional bases, Vaal Jackpots, and Top Rares are flagged
-              automatically.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2.5">
-          <div className="min-w-[220px] flex-1">
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              PoE 2 Account Name (with #tag)
-            </label>
-            <input
-              type="text"
-              value={accountInput}
-              onChange={(e) => setAccountInput(e.target.value)}
-              placeholder="e.g. ExileName#1234"
-              className="mt-1 w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-2 font-mono text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              Batch Limit
-            </label>
-            <select
-              value={maxItems}
-              onChange={(e) => setMaxItems(Number(e.target.value))}
-              className="mt-1 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
-            >
-              <option value={20}>Up to 20 items (2 fetches)</option>
-              <option value={40}>Up to 40 items (4 fetches)</option>
-              <option value={60}>Up to 60 items (6 fetches)</option>
-              <option value={90}>Up to 90 items (9 fetches)</option>
-              <option value={120}>Up to 120 items (Quad Tab · 12 fetches)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              Min Sell (Ex)
-            </label>
-            <input
-              type="number"
-              min={0}
-              step="any"
-              value={minInput}
-              onChange={(e) => setMinInput(e.target.value)}
-              onBlur={() => {
-                const n = Number(minInput);
-                if (Number.isFinite(n) && n >= 0) {
-                  onMinSellValueChange(n);
-                } else {
-                  setMinInput(String(minSellValueExalted));
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  const n = Number(minInput);
-                  if (Number.isFinite(n) && n >= 0) {
-                    onMinSellValueChange(n);
-                  }
-                }
-              }}
-              title="Items valued below this Exalted threshold are marked Skip / Vendor and excluded from the stash total."
-              className="mt-1 w-24 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-              Price Basis
-            </label>
-            <div
-              title="Use Quick Sell (~10-15% below floor for fast Instant Buyout sales) or Fair Market (P25) for totals, vendor filtering, and Overlay Pick List"
-              className="mt-1 inline-flex rounded-lg border border-stone-700 bg-stone-950 p-0.5 text-[11px]"
-            >
-              <button
-                type="button"
-                onClick={() => setPriceBasis("quick")}
-                className={`rounded-md px-2.5 py-1.5 font-semibold transition-colors cursor-pointer ${
-                  priceBasis === "quick"
-                    ? "bg-emerald-500/25 text-emerald-200 border border-emerald-500/40"
-                    : "text-stone-400 hover:text-stone-200 border border-transparent"
-                }`}
-              >
-                ⚡ Quick Sell
-              </button>
-              <button
-                type="button"
-                onClick={() => setPriceBasis("fair")}
-                className={`rounded-md px-2.5 py-1.5 font-semibold transition-colors cursor-pointer ${
-                  priceBasis === "fair"
-                    ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
-                    : "text-stone-400 hover:text-stone-200 border border-transparent"
-                }`}
-              >
-                Fair Market
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={scanning || !accountInput.trim() || rateLimit?.status === "circuit_open"}
-            className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            {scanning ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Search className="h-3.5 w-3.5" />
-            )}
-            <span>{scanning ? `Scanning ${league}...` : `Scan Public Stash (${league})`}</span>
-          </button>
-        </form>
-      </div>
+      <StashControlBar
+        league={league}
+        accountInput={accountInput}
+        onAccountInputChange={setAccountInput}
+        maxItems={maxItems}
+        onMaxItemsChange={setMaxItems}
+        minInput={minInput}
+        onMinInputChange={setMinInput}
+        minSellValueExalted={minSellValueExalted}
+        onMinSellValueChange={onMinSellValueChange}
+        priceBasis={priceBasis}
+        onPriceBasisChange={setPriceBasis}
+        scanning={scanning}
+        rateLimit={rateLimit}
+        onSubmit={handleSubmit}
+      />
 
       {result && (
         <>
@@ -443,10 +358,10 @@ export function StashValuatorTab({
                 Total Estimated Value
               </div>
               <div className="mt-1 font-mono text-lg font-bold text-amber-300">
-                {tabTotalExalted.toFixed(1)} Exalted
+                {formatExaltedEquivalent(tabTotalExalted, tabDivineRate)}
               </div>
               <div className="text-[10px] text-stone-500">
-                {result.instantPricedCount} offline · {livePricedCount} live
+                {tabInstantPricedCount} offline · {livePricedCount} live
                 {skippedVendorCount > 0 ? ` · ${skippedVendorCount} vendor skipped` : ""}
               </div>
             </div>
@@ -456,7 +371,7 @@ export function StashValuatorTab({
                 High-Value Alerts
               </div>
               <div className="mt-1 font-mono text-lg font-bold text-rose-300">
-                {result.highValueAlertsCount}
+                {tabHighValueAlertsCount}
               </div>
               <div className="text-[10px] text-stone-500">
                 Chance / Exceptional / Vaal Jackpots
@@ -468,7 +383,7 @@ export function StashValuatorTab({
                 Worth Checking
               </div>
               <div className="mt-1 font-mono text-lg font-bold text-sky-300">
-                {result.actionNeededCount}
+                {tabActionNeededCount}
               </div>
               <div className="text-[10px] text-stone-500">
                 Top Rares &amp; high-potential bases

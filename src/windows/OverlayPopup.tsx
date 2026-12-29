@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Compass, Grid, GripHorizontal, Maximize2, Search, Sparkles, X } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Compass,
+  Grid,
+  GripHorizontal,
+  Maximize2,
+  MessageSquare,
+  Pin,
+  PinOff,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import {
   api,
   emitItemValued,
@@ -8,6 +20,7 @@ import {
   onItemParsed,
   onOverlayBuildFocus,
   onStashPickList,
+  onTradeWhisper,
   onZoneChanged,
 } from "../core/bridge/tauriBridge";
 import { RateLimitBadge } from "../core/components/RateLimitBadge";
@@ -16,11 +29,21 @@ import { ItemHeader } from "../features/price-checker/components/ItemHeader";
 import { QuickVerdictBanner } from "../features/price-checker/components/QuickVerdictBanner";
 import { ModifierRow } from "../features/price-checker/components/ModifierRow";
 import { TradeResults } from "../features/price-checker/components/TradeResults";
+import {
+  WaystoneSafetyCard,
+  type WaystoneSafetyReport,
+} from "../features/price-checker/components/WaystoneSafetyCard";
 import { BasePotentialCard } from "../features/crafting/components/BasePotentialCard";
 import { CorruptionPotentialCard } from "../features/crafting/components/CorruptionPotentialCard";
 import { CraftPotentialCard } from "../features/crafting/components/CraftPotentialCard";
 import { OverlayCraftingCard } from "../features/crafting/components/OverlayCraftingCard";
 import { OverlayBuildCard } from "../features/build-guide/components/OverlayBuildCard";
+import {
+  BuildCompareCard,
+  type BuildUpgradeReport,
+} from "../features/build-guide/components/BuildCompareCard";
+import { OverlayTradeWhisperCard } from "../features/stash-valuator/components/OverlayTradeWhisperCard";
+import { OverlayPickListView } from "./components/OverlayPickListView";
 import type {
   AppConfig,
   BuildLibraryState,
@@ -29,13 +52,30 @@ import type {
   PriceEstimate,
   RateLimitSnapshot,
   TradeStatusOption,
+  TradeWhisperEvent,
   ZoneTrackerState,
 } from "../core/types";
 
+function mergeWhispers(
+  existing: TradeWhisperEvent[],
+  incoming: TradeWhisperEvent[]
+): TradeWhisperEvent[] {
+  const seen = new Set<string>();
+  const merged: TradeWhisperEvent[] = [];
+  for (const w of [...incoming, ...existing]) {
+    if (!w.id || seen.has(w.id)) continue;
+    seen.add(w.id);
+    merged.push(w);
+    if (merged.length >= 10) break;
+  }
+  return merged;
+}
+
 export function OverlayPopup() {
-  const [overlayMode, setOverlayMode] = useState<"item" | "picklist" | "build">("item");
+  const [overlayMode, setOverlayMode] = useState<"item" | "picklist" | "build" | "trade">("item");
   const [pickList, setPickList] = useState<OverlayPickListPayload | null>(null);
   const [pickedIds, setPickedIds] = useState<Record<string, boolean>>({});
+  const [whispers, setWhispers] = useState<TradeWhisperEvent[]>([]);
   const [buildLibrary, setBuildLibrary] = useState<BuildLibraryState>({
     activeBuildId: null,
     builds: [],
@@ -43,6 +83,8 @@ export function OverlayPopup() {
   const [zoneState, setZoneState] = useState<ZoneTrackerState | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [item, setItem] = useState<ParsedItem | null>(null);
+  const [waystoneReport, setWaystoneReport] = useState<WaystoneSafetyReport | null>(null);
+  const [buildReport, setBuildReport] = useState<BuildUpgradeReport | null>(null);
   const [rateLimit, setRateLimit] = useState<RateLimitSnapshot | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -103,6 +145,9 @@ export function OverlayPopup() {
         if (hist.length > 0) loadItem(hist[0]);
         setBuildLibrary(lib);
         setZoneState(zs);
+        if (zs.recentWhispers && zs.recentWhispers.length > 0) {
+          setWhispers((prev) => mergeWhispers(prev, zs.recentWhispers ?? []));
+        }
       })
       .catch(() => {});
 
@@ -117,7 +162,15 @@ export function OverlayPopup() {
       setOverlayMode("picklist");
     });
     const unlistenBuildLib = onBuildLibraryUpdated(setBuildLibrary);
-    const unlistenZone = onZoneChanged(setZoneState);
+    const unlistenZone = onZoneChanged((zs) => {
+      setZoneState(zs);
+      if (zs.recentWhispers && zs.recentWhispers.length > 0) {
+        setWhispers((prev) => mergeWhispers(prev, zs.recentWhispers ?? []));
+      }
+    });
+    const unlistenWhisper = onTradeWhisper((whisper) => {
+      setWhispers((prev) => mergeWhispers(prev, [whisper]));
+    });
     const unlistenBuildFocus = onOverlayBuildFocus(() => {
       setOverlayMode("build");
     });
@@ -136,18 +189,92 @@ export function OverlayPopup() {
       unlistenPick.then((fn) => fn());
       unlistenBuildLib.then((fn) => fn());
       unlistenZone.then((fn) => fn());
+      unlistenWhisper.then((fn) => fn());
       unlistenBuildFocus.then((fn) => fn());
     };
   }, [loadItem]);
 
+  useEffect(() => {
+    if (!item) {
+      setWaystoneReport(null);
+      setBuildReport(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .evaluateWaystoneSafety(item)
+      .then((res) => {
+        if (!cancelled) setWaystoneReport(res);
+      })
+      .catch(() => {
+        if (!cancelled) setWaystoneReport(null);
+      });
+    api
+      .compareItemWithActiveBuild(item)
+      .then((res) => {
+        if (!cancelled) setBuildReport(res);
+      })
+      .catch(() => {
+        if (!cancelled) setBuildReport(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item]);
+
+  const handleTogglePin = useCallback(() => {
+    if (!config) return;
+    const nextConfig: AppConfig = {
+      ...config,
+      overlayPinned: !config.overlayPinned,
+    };
+    setConfig(nextConfig);
+    api.updateConfig(nextConfig).then(setConfig).catch(() => {});
+  }, [config]);
+
+  // Poll rate-limit status while cooling down / circuit open so the overlay auto-recovers.
+  const isRateLimitCooling = Boolean(
+    rateLimit && (rateLimit.status !== "ready" || rateLimit.waitSeconds > 0)
+  );
+  useEffect(() => {
+    if (!isRateLimitCooling) return;
+    const id = window.setInterval(() => {
+      api
+        .getRateLimitStatus()
+        .then(setRateLimit)
+        .catch(() => {});
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRateLimitCooling]);
+
+  const rateLimitBlocked = Boolean(
+    rateLimit && (rateLimit.status === "circuit_open" || rateLimit.waitSeconds > 0)
+  );
+
+  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".overlay-no-drag, button, a, input, select")) return;
+    getCurrentWindow()
+      .startDragging()
+      .catch(() => {});
+  };
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#12100e]/92 shadow-2xl backdrop-blur-md">
+    <div className="exile-brackets flex h-screen flex-col overflow-hidden rounded-none border border-primary/45 bg-surface-container-lowest/95 backdrop-blur-md">
       {/* Draggable Overlay Header */}
-      <div className="overlay-drag flex items-center justify-between border-b border-stone-800/80 bg-stone-950/70 px-3 py-2">
-        <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-          <GripHorizontal className="h-3.5 w-3.5 text-stone-500" />
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleHeaderMouseDown}
+        className="overlay-drag flex cursor-move select-none items-center justify-between border-b border-outline-variant bg-surface-container-lowest px-3 py-2"
+      >
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 font-display text-sm font-medium text-primary"
+        >
+          <GripHorizontal className="h-3.5 w-3.5 text-outline" />
           <span>PoE 2 Overlay</span>
-          <span className="font-mono text-[10px] font-normal text-stone-500">
+          <span className="font-mono text-[10px] font-normal uppercase text-outline">
             {config?.league ?? "Standard"}
           </span>
         </div>
@@ -177,6 +304,23 @@ export function OverlayPopup() {
               <Compass className="h-2.5 w-2.5" />
               <span>Build</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setOverlayMode("trade")}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium cursor-pointer ${
+                overlayMode === "trade"
+                  ? "bg-amber-500/20 text-amber-200"
+                  : "text-stone-400 hover:text-stone-200"
+              }`}
+            >
+              <MessageSquare className="h-2.5 w-2.5" />
+              <span>Trade</span>
+              {whispers.length > 0 && (
+                <span className="rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-tight text-stone-950">
+                  {whispers.length}
+                </span>
+              )}
+            </button>
             {pickList && (
               <button
                 type="button"
@@ -193,6 +337,27 @@ export function OverlayPopup() {
             )}
           </div>
           <RateLimitBadge snapshot={rateLimit} compact />
+          <button
+            type="button"
+            onClick={handleTogglePin}
+            disabled={!config}
+            title={
+              config?.overlayPinned
+                ? "Overlay Pinned (click to enable Auto-Hide)"
+                : "Auto-Hide Enabled (click to Pin overlay)"
+            }
+            className={`rounded p-1 cursor-pointer ${
+              config?.overlayPinned
+                ? "bg-amber-500/20 text-amber-300 hover:bg-amber-500/30"
+                : "text-stone-400 hover:bg-stone-800 hover:text-stone-100"
+            }`}
+          >
+            {config?.overlayPinned ? (
+              <Pin className="h-3.5 w-3.5" />
+            ) : (
+              <PinOff className="h-3.5 w-3.5" />
+            )}
+          </button>
           <button
             onClick={() => api.showMainWindow()}
             title="Open Full Dashboard"
@@ -217,123 +382,25 @@ export function OverlayPopup() {
             zoneState={zoneState}
             onToggleMilestone={handleToggleBuildMilestone}
           />
+        ) : overlayMode === "trade" ? (
+          <OverlayTradeWhisperCard
+            whispers={whispers}
+            onDismiss={(id) =>
+              setWhispers((prev) => prev.filter((w) => w.id !== id))
+            }
+            onClearAll={() => setWhispers([])}
+          />
         ) : overlayMode === "picklist" && pickList ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-amber-200 truncate">
-                {pickList.tabName} · ≥ {pickList.minSellExalted} Ex
-              </span>
-              <span className="font-mono text-[10px] text-stone-400">
-                {pickList.items.filter((i) => pickedIds[i.listingId]).length}/{pickList.items.length} picked
-              </span>
-            </div>
-
-            {pickList.items.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-stone-800 py-8 text-center text-xs text-stone-500">
-                No items ≥ {pickList.minSellExalted} Ex in this tab.
-              </div>
-            ) : (
-              <>
-                <div
-                  className="relative aspect-square w-full max-w-[320px] mx-auto rounded-lg border border-stone-800 bg-[#0b0a09]"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px)",
-                    backgroundSize: `${100 / pickList.gridSize}% ${100 / pickList.gridSize}%`,
-                  }}
-                >
-                  {pickList.items.map((it) => {
-                    const done = Boolean(pickedIds[it.listingId]);
-                    const cellCls = done
-                      ? "border-stone-700 bg-stone-900/40 opacity-30"
-                      : it.isAlert
-                      ? "border-rose-400 bg-rose-900/75 shadow-[0_0_8px_rgba(251,113,133,0.45)]"
-                      : "border-emerald-400 bg-emerald-900/70 shadow-[0_0_8px_rgba(52,211,153,0.35)]";
-                    return (
-                      <button
-                        key={it.listingId}
-                        type="button"
-                        onClick={() =>
-                          setPickedIds((prev) => ({
-                            ...prev,
-                            [it.listingId]: !prev[it.listingId],
-                          }))
-                        }
-                        title={`${it.name} (${it.x}, ${it.y}) — ${it.valueLabel}`}
-                        style={{
-                          left: `${(it.x / pickList.gridSize) * 100}%`,
-                          top: `${(it.y / pickList.gridSize) * 100}%`,
-                          width: `${(it.w / pickList.gridSize) * 100}%`,
-                          height: `${(it.h / pickList.gridSize) * 100}%`,
-                        }}
-                        className={`absolute flex items-center justify-center rounded border p-0.5 cursor-pointer transition-opacity ${cellCls}`}
-                      >
-                        {it.icon ? (
-                          <img
-                            src={it.icon}
-                            alt={it.name}
-                            referrerPolicy="no-referrer"
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        ) : (
-                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="space-y-1">
-                  {pickList.items.map((it) => {
-                    const done = Boolean(pickedIds[it.listingId]);
-                    return (
-                      <button
-                        key={it.listingId}
-                        type="button"
-                        onClick={() =>
-                          setPickedIds((prev) => ({
-                            ...prev,
-                            [it.listingId]: !prev[it.listingId],
-                          }))
-                        }
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] cursor-pointer transition-opacity ${
-                          done
-                            ? "border-stone-800 bg-stone-950/50 opacity-45 line-through"
-                            : it.isAlert
-                            ? "border-rose-500/45 bg-rose-950/25 hover:bg-rose-950/40"
-                            : "border-emerald-500/35 bg-emerald-950/15 hover:bg-emerald-950/30"
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                              done
-                                ? "border-emerald-500 bg-emerald-500/30 text-emerald-300"
-                                : "border-stone-600 bg-stone-900"
-                            }`}
-                          >
-                            {done && <Check className="h-2.5 w-2.5" />}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate font-semibold text-stone-100">
-                              {it.name}
-                            </div>
-                            <div className="font-mono text-[9px] text-stone-400">
-                              Pos ({it.x}, {it.y})
-                              {it.badge ? ` · ${it.badge}` : ""}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="shrink-0 font-mono text-[11px] font-bold text-amber-300">
-                          {it.valueLabel}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
+          <OverlayPickListView
+            pickList={pickList}
+            pickedIds={pickedIds}
+            onTogglePicked={(listingId) =>
+              setPickedIds((prev) => ({
+                ...prev,
+                [listingId]: !prev[listingId],
+              }))
+            }
+          />
         ) : !item ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-stone-400">
             <p className="font-medium text-stone-200">No item copied yet</p>
@@ -363,6 +430,14 @@ export function OverlayPopup() {
               onComparePolishRoi={pricing.handleComparePolishRoi}
               compact
             />
+
+            {waystoneReport && (
+              <WaystoneSafetyCard report={waystoneReport} compact />
+            )}
+
+            {buildReport && (
+              <BuildCompareCard report={buildReport} compact />
+            )}
 
             {item.valuation?.basePotential && (
               <BasePotentialCard report={item.valuation.basePotential} compact />
@@ -626,8 +701,8 @@ export function OverlayPopup() {
               <button
                 type="button"
                 onClick={pricing.handleAutoPrice}
-                disabled={pricing.searching || rateLimit?.status === "circuit_open"}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50 transition-colors cursor-pointer"
+                disabled={pricing.searching || rateLimitBlocked}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-none border border-primary bg-primary px-3 py-2 font-mono text-xs font-bold uppercase tracking-wider text-on-primary hover:bg-secondary disabled:opacity-50 transition-colors cursor-pointer"
                 title="Searches top 3 priority filters + equipment stats and scores all 4–6 modifiers locally"
               >
                 <Sparkles className="h-3.5 w-3.5" />
@@ -636,7 +711,7 @@ export function OverlayPopup() {
               <button
                 type="button"
                 onClick={pricing.handleSearchTrade}
-                disabled={pricing.searching || rateLimit?.status === "circuit_open"}
+                disabled={pricing.searching || rateLimitBlocked}
                 className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-2 text-xs font-medium text-stone-200 hover:border-amber-500/50 disabled:opacity-50 transition-colors cursor-pointer"
                 title="Search with manual checkboxes"
               >
@@ -656,6 +731,10 @@ export function OverlayPopup() {
             )}
           </>
         )}
+      </div>
+
+      <div className="border-t border-outline-variant bg-surface-container-lowest px-3 py-1 text-center text-[9px] text-stone-500">
+        This product isn&apos;t affiliated with or endorsed by Grinding Gear Games in any way.
       </div>
     </div>
   );

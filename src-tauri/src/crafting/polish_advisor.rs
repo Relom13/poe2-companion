@@ -61,7 +61,7 @@ fn suggest_catalysts(
         }
     }
 
-    scored.sort_by(|a, b| b.matched_mods_count.cmp(&a.matched_mods_count));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.matched_mods_count));
     scored.truncate(3);
     scored
 }
@@ -169,17 +169,16 @@ fn build_vaal_report(
             checklist.push(format!("Polish Quality to +20% first (currently +{cur_q}%)."));
         }
     }
-    if !matches!(
-        class,
-        ItemPoolClass::Ring
-            | ItemPoolClass::Amulet
-            | ItemPoolClass::Belt
-            | ItemPoolClass::Quiver
-            | ItemPoolClass::Jewel
-            | ItemPoolClass::Sceptre
-    ) && item.sockets_count == 0
-    {
-        checklist.push("Add max standard Rune Sockets with Artificer's Orbs before Vaaling (Vaal can add +1 bonus socket!).".to_string());
+    let max_sockets = crate::valuation::base_advisor::standard_max_sockets(
+        &item.item_class,
+        &item.name,
+        &item.base_type,
+    );
+    if max_sockets > 0 && item.sockets_count < max_sockets {
+        checklist.push(format!(
+            "Add max standard Rune Sockets ({} → {}) with Artificer's Orbs before Vaaling (Vaal can add +1 bonus socket!).",
+            item.sockets_count, max_sockets
+        ));
     }
     if matches!(item.rarity, ItemRarity::Normal | ItemRarity::Magic) {
         checklist.push(format!(
@@ -197,12 +196,40 @@ fn build_vaal_report(
     }
 
     let ready_to_vaal = !item.flags.corrupted && !item.flags.mirrored && checklist.is_empty();
+    let supports_sockets = max_sockets > 0;
+    let is_unique = item.rarity == ItemRarity::Unique;
+
     let recommendation = if item.flags.corrupted {
         "Already Corrupted — no further Vaal actions possible.".to_string()
     } else if !checklist.is_empty() {
         "HOLD — Finish the pre-Vaal checklist above before corrupting.".to_string()
-    } else {
+    } else if supports_sockets {
         "READY TO VAAL — Use Omen of Corruption to eliminate the 25% 'No Change' roll when chasing +1 Socket or Corrupt Enchant.".to_string()
+    } else {
+        "READY TO VAAL — Use Omen of Corruption to eliminate the 25% 'No Change' roll when chasing a Corrupted Enchantment.".to_string()
+    };
+
+    let (bonus_label, bonus_detail, omen_bonus_detail) = match (supports_sockets, is_unique) {
+        (true, true) => (
+            "Extra Socket (+1) or Divine Over-Roll",
+            "Can exceed standard max sockets (e.g., 3-socket Body/2H) or divine-stretch Unique rolls up to ×1.22.",
+            "Best chase outcome on finished socketable Uniques.",
+        ),
+        (true, false) => (
+            "Extra Socket (+1) / Over-Cap",
+            "Can exceed standard max sockets (e.g., 3-socket Body Armour or 2H Weapon).",
+            "Best chase outcome on finished Body Armours, Weapons & Helms.",
+        ),
+        (false, true) => (
+            "Divine Over-Roll (Unique)",
+            "Can divine-stretch Unique modifier values up to ×1.22 (no Rune sockets on this slot).",
+            "High-variance chase outcome for roll-sensitive Uniques.",
+        ),
+        (false, false) => (
+            "Corrupted Value Reroll / No Extra Socket",
+            "This slot does not support standard Rune sockets — Vaaling focuses on Corrupted Enchantments instead.",
+            "Note: This item class cannot roll +1 Rune Socket.",
+        ),
     };
 
     let standard_outcomes = vec![
@@ -219,10 +246,14 @@ fn build_vaal_report(
             detail: "Adds a powerful Vaal Enchantment implicit to the item.".to_string(),
         },
         VaalOutcome {
-            label: "Extra Socket (+1) or Over-Roll".to_string(),
+            label: bonus_label.to_string(),
             chance_pct: 25.0,
-            sentiment: "positive".to_string(),
-            detail: "Can exceed standard max sockets (e.g., 3-socket Body/2H) or divine-stretch rolls.".to_string(),
+            sentiment: if supports_sockets || is_unique {
+                "positive".to_string()
+            } else {
+                "neutral".to_string()
+            },
+            detail: bonus_detail.to_string(),
         },
         VaalOutcome {
             label: "Reroll 1–3 Affixes (Brick Risk)".to_string(),
@@ -240,10 +271,14 @@ fn build_vaal_report(
             detail: "No Change removed — higher chance for a chase Vaal Enchantment.".to_string(),
         },
         VaalOutcome {
-            label: "Extra Socket (+1) or Over-Roll".to_string(),
+            label: bonus_label.to_string(),
             chance_pct: 33.3,
-            sentiment: "positive".to_string(),
-            detail: "Best chase outcome on finished Body Armours, Weapons & Helms.".to_string(),
+            sentiment: if supports_sockets || is_unique {
+                "positive".to_string()
+            } else {
+                "neutral".to_string()
+            },
+            detail: omen_bonus_detail.to_string(),
         },
         VaalOutcome {
             label: "Reroll 1–3 Affixes (Brick Risk)".to_string(),

@@ -1,14 +1,18 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::parser::{ItemRarity, ModifierKind, ParsedItem};
 use crate::valuation::{CurrencyRates, EconomySnapshot};
 
 use super::mod_pool::{
-    build_mod_pool_for_item, estimate_existing_mod_ilvl, match_modifier_to_group, ModGroupDef,
+    build_mod_pool_for_item, classify_item_pool, estimate_existing_mod_ilvl,
+    match_modifier_to_group, ModGroupDef,
 };
 use super::models::{CostBucket, ModSide, MonteCarloRequest, MonteCarloResult};
 use super::route_solver::resolve_material;
+
+static MC_RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 struct FastRng {
     state: u64,
@@ -20,8 +24,14 @@ impl FastRng {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        let c = MC_RNG_COUNTER.fetch_add(1, Ordering::Relaxed);
+        // SplitMix64 mixing so rapid consecutive calls get completely independent seeds
+        let mut z = nanos.wrapping_add(c.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        let seed = z ^ (z >> 31);
         Self {
-            state: if nanos == 0 { 0xCAFE_BABE_1234_5678 } else { nanos },
+            state: if seed == 0 { 0xCAFE_BABE_1234_5678 } else { seed },
         }
     }
 
@@ -325,34 +335,40 @@ pub fn run_monte_carlo_craft(
     .unit_price_exalted;
     let c_sin_ex = resolve_material("Omen of Sinistral Exaltation", 1.0, economy, rates).unit_price_exalted;
     let c_dex_ex = resolve_material("Omen of Dextral Exaltation", 1.0, economy, rates).unit_price_exalted;
+    let c_sin_er = resolve_material("Omen of Sinistral Erasure", 1.0, economy, rates).unit_price_exalted;
+    let c_dex_er = resolve_material("Omen of Dextral Erasure", 1.0, economy, rates).unit_price_exalted;
     let c_whittle = resolve_material("Omen of Whittling", 1.0, economy, rates).unit_price_exalted;
 
+    let (rare_max_p_u8, rare_max_s_u8) =
+        super::max_affixes_for_item(classify_item_pool(item), &ItemRarity::Rare);
+    let rare_max_p = rare_max_p_u8 as usize;
+    let rare_max_s = rare_max_s_u8 as usize;
+
     // Optional Essence cost for first target that has one
-    let starter_essence = if use_essence {
-        targets.iter().find_map(|t| {
-            let g = &pool[t.group_idx];
-            g.essence_name
-                .clone()
-                .zip(g.greater_essence_name.clone())
-        })
+    let starter_essences: Vec<(usize, String, f64)> = if use_essence {
+        targets
+            .iter()
+            .filter_map(|t| {
+                let g = &pool[t.group_idx];
+                g.greater_essence_name.as_ref().map(|ge| {
+                    let price = resolve_material(ge, 1.0, economy, rates).unit_price_exalted;
+                    (t.group_idx, ge.clone(), price)
+                })
+            })
+            .collect()
     } else {
-        None
+        Vec::new()
     };
-    let c_ess = starter_essence
-        .as_ref()
-        .map(|(e, _)| resolve_material(e, 1.0, economy, rates).unit_price_exalted)
-        .unwrap_or(4.0);
-    let c_g_ess = starter_essence
-        .as_ref()
-        .map(|(_, ge)| resolve_material(ge, 1.0, economy, rates).unit_price_exalted)
-        .unwrap_or(20.0);
 
     let trials = req.trials.unwrap_or(1500).clamp(200, 3000);
-    let max_steps_per_trial: usize = 260;
+    let max_steps_per_trial: usize = 4_000;
 
     let mut rng = FastRng::new();
-    let mut costs: Vec<f64> = Vec::with_capacity(trials);
+    let mut all_costs: Vec<f64> = Vec::with_capacity(trials);
+    let mut succeeded_costs: Vec<f64> = Vec::with_capacity(trials);
     let mut steps_vec: Vec<f64> = Vec::with_capacity(trials);
+    let mut total_cost_all_trials = 0.0f64;
+    let mut max_spent_observed = 0.0f64;
     let mut successes = 0usize;
 
     let mut occupied = vec![false; pool.len()];
@@ -387,37 +403,23 @@ pub fn run_monte_carlo_craft(
 
             match rarity {
                 ItemRarity::Normal => {
+                    // In PoE 2 0.3.0+, always Transmute Normal → Magic first (Essences work on Magic → Rare).
                     rarity = ItemRarity::Magic;
-                    if let Some((ref ess_name, _)) = starter_essence {
-                        cost += c_ess;
-                        if let Some((gi, tier, req_l)) =
-                            roll_mod_from_pool(&mut rng, &pool, &occupied, ilvl, None, 0, Some(ess_name))
-                        {
-                            mods.push(SimSlotMod {
-                                group_idx: Some(gi),
-                                side: pool[gi].side,
-                                tier,
-                                ilvl_req: req_l,
-                                is_fractured: false,
-                            });
-                        }
-                    } else {
-                        cost += c_trans;
-                        if let Some((gi, tier, req_l)) =
-                            roll_mod_from_pool(&mut rng, &pool, &occupied, ilvl, None, 0, None)
-                        {
-                            mods.push(SimSlotMod {
-                                group_idx: Some(gi),
-                                side: pool[gi].side,
-                                tier,
-                                ilvl_req: req_l,
-                                is_fractured: false,
-                            });
-                        }
+                    cost += c_trans;
+                    if let Some((gi, tier, req_l)) =
+                        roll_mod_from_pool(&mut rng, &pool, &occupied, ilvl, None, 0, None)
+                    {
+                        mods.push(SimSlotMod {
+                            group_idx: Some(gi),
+                            side: pool[gi].side,
+                            tier,
+                            ilvl_req: req_l,
+                            is_fractured: false,
+                        });
                     }
                 }
                 ItemRarity::Magic => {
-                    if mods.len() < 2 && starter_essence.is_none() {
+                    if mods.len() < 2 {
                         cost += c_aug;
                         let side = if p_cnt == 0 {
                             Some(ModSide::Prefix)
@@ -437,8 +439,12 @@ pub fn run_monte_carlo_craft(
                         }
                     } else {
                         rarity = ItemRarity::Rare;
-                        if let Some((_, ref g_ess)) = starter_essence {
-                            cost += c_g_ess;
+                        // Only spend Greater Essence for an unoccupied target group
+                        let chosen_ess = starter_essences
+                            .iter()
+                            .find(|(gi, _, _)| !occupied[*gi]);
+                        if let Some((_, ref g_ess, price)) = chosen_ess {
+                            cost += price;
                             if let Some((gi, tier, req_l)) =
                                 roll_mod_from_pool(&mut rng, &pool, &occupied, ilvl, None, 0, Some(g_ess))
                             {
@@ -467,9 +473,9 @@ pub fn run_monte_carlo_craft(
                     }
                 }
                 _ => {
-                    // Rare crafting loop
-                    let open_p = 3usize.saturating_sub(p_cnt);
-                    let open_s = 3usize.saturating_sub(s_cnt);
+                    // Rare crafting loop (respects Rare Jewel 2P/2S cap!)
+                    let open_p = rare_max_p.saturating_sub(p_cnt);
+                    let open_s = rare_max_s.saturating_sub(s_cnt);
                     let needed_side = missing_target_side(&mods, &targets);
 
                     let can_exalt_needed = match needed_side {
@@ -514,7 +520,7 @@ pub fn run_monte_carlo_craft(
                             });
                         }
                     } else {
-                        // Replace 1 non-fractured mod via Chaos (or Omen of Whittling when enabled)
+                        // Replace 1 non-fractured mod via Chaos (or Omen of Whittling / Erasure when enabled)
                         let removable_indices: Vec<usize> = mods
                             .iter()
                             .enumerate()
@@ -526,7 +532,12 @@ pub fn run_monte_carlo_craft(
                         }
 
                         let remove_idx = if use_omens {
-                            // Use Omen of Whittling if lowest-iLvl removable mod is NOT one of our satisfied targets
+                            let any_target_hit = targets.iter().any(|t| {
+                                mods.iter().any(|m| {
+                                    m.group_idx == Some(t.group_idx)
+                                        && t.max_tier.map(|mt| m.tier <= mt).unwrap_or(true)
+                                })
+                            });
                             let lowest_i = *removable_indices
                                 .iter()
                                 .min_by_key(|&&i| mods[i].ilvl_req)
@@ -535,9 +546,29 @@ pub fn run_monte_carlo_craft(
                                 mods[lowest_i].group_idx == Some(t.group_idx)
                                     && t.max_tier.map(|mt| mods[lowest_i].tier <= mt).unwrap_or(true)
                             });
-                            if !lowest_is_target {
+                            let lowest_frees_needed = needed_side
+                                .map(|ns| mods[lowest_i].side == ns)
+                                .unwrap_or(true);
+
+                            if any_target_hit && !lowest_is_target && lowest_frees_needed {
                                 cost += c_whittle;
                                 lowest_i
+                            } else if let Some(ns) = needed_side {
+                                // Use Sinistral/Dextral Erasure on needed_side instead of unprotected Chaos
+                                let side_removable: Vec<usize> = removable_indices
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| mods[i].side == ns)
+                                    .collect();
+                                if !side_removable.is_empty() && any_target_hit {
+                                    cost += match ns {
+                                        ModSide::Prefix => c_sin_er,
+                                        ModSide::Suffix => c_dex_er,
+                                    };
+                                    side_removable[rng.gen_range(side_removable.len())]
+                                } else {
+                                    removable_indices[rng.gen_range(removable_indices.len())]
+                                }
                             } else {
                                 removable_indices[rng.gen_range(removable_indices.len())]
                             }
@@ -554,9 +585,9 @@ pub fn run_monte_carlo_craft(
                         // Recount open sides after removal
                         let new_p = mods.iter().filter(|m| m.side == ModSide::Prefix).count();
                         let new_s = mods.iter().filter(|m| m.side == ModSide::Suffix).count();
-                        let add_side = if new_p < 3 && new_s >= 3 {
+                        let add_side = if new_p < rare_max_p && new_s >= rare_max_s {
                             Some(ModSide::Prefix)
-                        } else if new_s < 3 && new_p >= 3 {
+                        } else if new_s < rare_max_s && new_p >= rare_max_p {
                             Some(ModSide::Suffix)
                         } else {
                             None
@@ -580,9 +611,17 @@ pub fn run_monte_carlo_craft(
             }
         }
 
+        total_cost_all_trials += cost;
+        if cost > max_spent_observed {
+            max_spent_observed = cost;
+        }
         if targets_satisfied(&mods, &targets) {
-            costs.push(cost);
+            all_costs.push(cost);
+            succeeded_costs.push(cost);
             steps_vec.push(steps as f64);
+        } else {
+            // Censored trial: push +INFINITY so quantile estimates never suffer survivorship bias!
+            all_costs.push(f64::INFINITY);
         }
     }
 
@@ -612,30 +651,47 @@ pub fn run_monte_carlo_craft(
         });
     }
 
-    if success_rate_pct < 70.0 {
+    all_costs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    succeeded_costs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    steps_vec.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Unbiased Wald mean across ALL trials (succeeded + censored cost) / successes
+    let wald_mean = total_cost_all_trials / successes as f64;
+    let p25_raw = percentile(&all_costs, 0.25);
+    let p50_raw = percentile(&all_costs, 0.50);
+    let p90_raw = percentile(&all_costs, 0.90);
+
+    let max_spent_label = rates.format_exalted(max_spent_observed);
+    let format_quantile = |v: f64| -> (f64, String) {
+        if v.is_infinite() {
+            (round2(max_spent_observed), format!("> {max_spent_label}"))
+        } else {
+            (round2(v), rates.format_exalted(v))
+        }
+    };
+    let (p25, p25_label) = format_quantile(p25_raw);
+    let (p50, p50_label) = format_quantile(p50_raw);
+    let (p90, p90_label) = format_quantile(p90_raw);
+
+    if p50_raw.is_infinite() || p90_raw.is_infinite() || success_rate_pct < 90.0 {
         warnings.push(format!(
-            "Only {success_rate_pct:.1}% of trials succeeded within {max_steps_per_trial} steps — true average cost for this combination is even higher than the completed-trial median."
+            "{success_rate_pct:.1}% of trials succeeded within {max_steps_per_trial} steps (censored trials counted in the unbiased mean and treated as > {max_spent_label} in quantiles)."
         ));
     }
 
-    costs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    steps_vec.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
-    let p25 = percentile(&costs, 0.25);
-    let p50 = percentile(&costs, 0.50);
-    let p90 = percentile(&costs, 0.90);
-    let mean = costs.iter().sum::<f64>() / costs.len() as f64;
     let med_steps = percentile(&steps_vec, 0.50);
     let mean_steps = steps_vec.iter().sum::<f64>() / steps_vec.len() as f64;
 
-    // Build 5 clean histogram buckets up to P95
-    let cap = percentile(&costs, 0.95).max(p50 * 1.5).max(1.0);
+    // Build 5 clean histogram buckets across succeeded trials
+    let cap = percentile(&succeeded_costs, 0.95)
+        .max(if p50_raw.is_finite() { p50_raw * 1.5 } else { max_spent_observed })
+        .max(1.0);
     let step_w = cap / 5.0;
     let mut distribution = Vec::with_capacity(5);
     for b in 0..5 {
         let lo = b as f64 * step_w;
         let hi = if b == 4 { f64::INFINITY } else { (b + 1) as f64 * step_w };
-        let cnt = costs
+        let cnt = succeeded_costs
             .iter()
             .filter(|&&c| c >= lo && (c < hi || (b == 4 && c >= lo)))
             .count();
@@ -647,7 +703,7 @@ pub fn run_monte_carlo_craft(
         distribution.push(CostBucket {
             label,
             count: cnt,
-            pct: round1((cnt as f64 / costs.len() as f64) * 100.0),
+            pct: round1((cnt as f64 / trials as f64) * 100.0),
         });
     }
 
@@ -657,14 +713,14 @@ pub fn run_monte_carlo_craft(
         success_rate_pct,
         strategy_label: strategy_label.to_string(),
         target_summaries,
-        median_cost_exalted: round2(p50),
-        median_cost_label: rates.format_exalted(p50),
-        mean_cost_exalted: round2(mean),
-        mean_cost_label: rates.format_exalted(mean),
-        p25_cost_exalted: round2(p25),
-        p25_cost_label: rates.format_exalted(p25),
-        p90_cost_exalted: round2(p90),
-        p90_cost_label: rates.format_exalted(p90),
+        median_cost_exalted: p50,
+        median_cost_label: p50_label,
+        mean_cost_exalted: round2(wald_mean),
+        mean_cost_label: rates.format_exalted(wald_mean),
+        p25_cost_exalted: p25,
+        p25_cost_label: p25_label,
+        p90_cost_exalted: p90,
+        p90_cost_label: p90_label,
         median_steps: round1(med_steps),
         mean_steps: round1(mean_steps),
         distribution,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -127,8 +127,12 @@ export function CraftingTab({
     minTier?: number;
   } | null>(null);
 
+  const reqIdRef = useRef(0);
+  const routeReqIdRef = useRef(0);
+
   const runAnalysis = useCallback(
     async (targetItem: ParsedItem | null) => {
+      const reqId = ++reqIdRef.current;
       if (!targetItem) {
         setAnalysis(null);
         setRoutePlan(null);
@@ -139,20 +143,31 @@ export function CraftingTab({
       setErrorMsg(null);
       try {
         const res = await api.analyzeItemCrafting(targetItem, league, buildFocus);
-        setAnalysis(res);
+        if (reqId === reqIdRef.current) {
+          setAnalysis(res);
+        }
       } catch (err) {
-        setErrorMsg(String(err));
+        if (reqId === reqIdRef.current) {
+          setErrorMsg(String(err));
+        }
       } finally {
-        setAnalyzing(false);
+        if (reqId === reqIdRef.current) {
+          setAnalyzing(false);
+        }
       }
     },
     [league, buildFocus]
   );
 
+  // Reset active route / tab ONLY when the selected item ID changes (not on buildFocus change)
   useEffect(() => {
     setRoutePlan(null);
     setActiveTarget(null);
     setRightTab("pool");
+  }, [item?.id]);
+
+  // Re-run analysis whenever item, league, or buildFocus changes
+  useEffect(() => {
     runAnalysis(item);
   }, [item, runAnalysis]);
 
@@ -166,6 +181,7 @@ export function CraftingTab({
         minTier?: number;
       }
     ) => {
+      const rReqId = ++routeReqIdRef.current;
       setActiveTarget(target);
       setRightTab("routes");
       setPlanningRoute(true);
@@ -179,11 +195,17 @@ export function CraftingTab({
           minTier: target.minTier,
           existingModId: target.existingModId,
         });
-        setRoutePlan(plan);
+        if (rReqId === routeReqIdRef.current) {
+          setRoutePlan(plan);
+        }
       } catch (err) {
-        setErrorMsg(String(err));
+        if (rReqId === routeReqIdRef.current) {
+          setErrorMsg(String(err));
+        }
       } finally {
-        setPlanningRoute(false);
+        if (rReqId === routeReqIdRef.current) {
+          setPlanningRoute(false);
+        }
       }
     },
     [league]
@@ -419,7 +441,7 @@ export function CraftingTab({
                                 {mod.side === "prefix" ? "P" : "S"}
                               </span>
                             )}
-                            {mod.tier !== undefined && (
+                            {mod.tier != null && (
                               <span className="rounded bg-stone-800 px-1 py-0.5 font-mono text-[9px] font-bold text-stone-200">
                                 T{mod.tier}
                               </span>
@@ -573,6 +595,7 @@ export function CraftingTab({
 
               {rightTab === "sim" && analysis && (
                 <CraftingSimulatorView
+                  key={item.id}
                   baseItem={item}
                   league={league}
                   canCraft={analysis.canCraft}

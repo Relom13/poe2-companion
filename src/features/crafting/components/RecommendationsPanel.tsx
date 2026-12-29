@@ -65,7 +65,7 @@ export function RecommendationsPanel({
                     {rec.bestRouteSummary && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-stone-400">
                         <span className="text-stone-300">{rec.bestRouteSummary}</span>
-                        {rec.estimatedChancePct !== undefined && (
+                        {rec.estimatedChancePct != null && (
                           <span className="font-mono text-emerald-300">
                             {rec.estimatedChancePct.toFixed(1)}%
                           </span>
@@ -133,7 +133,7 @@ export function RecommendationsPanel({
                     {rec.bestRouteSummary && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-stone-400">
                         <span className="text-stone-300">{rec.bestRouteSummary}</span>
-                        {rec.estimatedChancePct !== undefined && (
+                        {rec.estimatedChancePct != null && (
                           <span className="font-mono text-emerald-300">
                             {rec.estimatedChancePct.toFixed(0)}% hit
                           </span>

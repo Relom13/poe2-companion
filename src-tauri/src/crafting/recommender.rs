@@ -332,11 +332,10 @@ pub fn build_recommendations(
                     reason = "Core Spellcaster DPS / resource scaling for your selected build focus.".to_string();
                 }
             }
-            "minions" => {
-                if g.tags.iter().any(|t| t == "minion" || t == "spirit") {
-                    score += 24;
-                    reason = "Core Minion & Spirit scaling for your selected build focus.".to_string();
-                }
+            "minions" if g.tags.iter().any(|t| t == "minion" || t == "spirit") => {
+                score += 24;
+                reason =
+                    "Core Minion & Spirit scaling for your selected build focus.".to_string();
             }
             _ => {}
         }
@@ -395,7 +394,7 @@ pub fn build_recommendations(
         add_candidates.push((g, score, reason));
     }
 
-    add_candidates.sort_by(|a, b| b.1.cmp(&a.1));
+    add_candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     for (g, score, reason) in add_candidates.into_iter().take(5) {
         let plan = plan_add_routes(item, &g.id, None, economy, rates).ok();

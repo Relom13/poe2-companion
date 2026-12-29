@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../bridge/tauriBridge";
 import {
   applyCraftPresetAction,
@@ -86,6 +86,7 @@ export function useTradePricing({
   const [inspectingJackpots, setInspectingJackpots] = useState(false);
   const [polishRoi, setPolishRoi] = useState<PolishRoiComparison | null>(null);
   const [checkingPolishRoi, setCheckingPolishRoi] = useState(false);
+  const requestGenRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +143,7 @@ export function useTradePricing({
   }, [item, league]);
 
   const resetForItem = useCallback((next: ParsedItem) => {
+    requestGenRef.current += 1;
     setPresetMode("smart");
     setSelections(buildSelectionsForPreset(next, "smart"));
     setToggles(initSmartToggles(next));
@@ -149,6 +151,10 @@ export function useTradePricing({
     setLastSearchRequest(null);
     setJackpotInspection(null);
     setPolishRoi(null);
+    setSearching(false);
+    setBroadening(false);
+    setInspectingJackpots(false);
+    setCheckingPolishRoi(false);
   }, []);
 
   const modPlanMap = useMemo(
@@ -217,6 +223,7 @@ export function useTradePricing({
 
   const handleAutoPrice = useCallback(async () => {
     if (!item || !league) return;
+    const gen = ++requestGenRef.current;
     setSearching(true);
     onError?.(null);
     try {
@@ -227,6 +234,7 @@ export function useTradePricing({
       });
       setLastSearchRequest(req);
       let res = await api.searchTradePrice(req);
+      if (gen !== requestGenRef.current) return;
       let latestRateLimit = res.rateLimit;
       let ranBroaden = false;
       if (
@@ -243,6 +251,7 @@ export function useTradePricing({
           ranBroaden = true;
           setLastSearchRequest(broadened);
           const broadRes = await api.searchTradePrice(broadened);
+          if (gen !== requestGenRef.current) return;
           latestRateLimit = broadRes.rateLimit;
           res = {
             ...broadRes,
@@ -257,6 +266,7 @@ export function useTradePricing({
         if (probeReq) {
           try {
             const probeRes = await api.searchTradePrice(probeReq);
+            if (gen !== requestGenRef.current) return;
             latestRateLimit = probeRes.rateLimit;
             const chosen = pickBetterProbeResponse(res, probeRes);
             if (chosen !== res) {
@@ -268,24 +278,31 @@ export function useTradePricing({
           }
         }
       }
+      if (gen !== requestGenRef.current) return;
       setTradeResult(res);
       onRateLimitUpdate?.(latestRateLimit);
       if (res.priceEstimate) {
         onValued?.(item, res.priceEstimate, "auto");
       }
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       onError?.(String(err));
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } finally {
-      setSearching(false);
+      if (gen === requestGenRef.current) {
+        setSearching(false);
+      }
     }
   }, [item, league, statusOption, onError, onRateLimitUpdate, onValued]);
 
   const handleSearchTrade = useCallback(async () => {
     if (!item || !league) return;
+    const gen = ++requestGenRef.current;
     setSearching(true);
     onError?.(null);
     try {
@@ -298,19 +315,25 @@ export function useTradePricing({
       });
       setLastSearchRequest(req);
       const res = await api.searchTradePrice(req);
+      if (gen !== requestGenRef.current) return;
       setTradeResult(res);
       onRateLimitUpdate?.(res.rateLimit);
       if (res.priceEstimate) {
         onValued?.(item, res.priceEstimate, "custom");
       }
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       onError?.(String(err));
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } finally {
-      setSearching(false);
+      if (gen === requestGenRef.current) {
+        setSearching(false);
+      }
     }
   }, [
     item,
@@ -325,6 +348,7 @@ export function useTradePricing({
 
   const handleBroadenSearch = useCallback(async () => {
     if (!lastSearchRequest) return;
+    const gen = ++requestGenRef.current;
     setBroadening(true);
     onError?.(null);
     try {
@@ -335,24 +359,31 @@ export function useTradePricing({
       );
       setLastSearchRequest(broadened);
       const res = await api.searchTradePrice(broadened);
+      if (gen !== requestGenRef.current) return;
       setTradeResult(res);
       onRateLimitUpdate?.(res.rateLimit);
       if (item && res.priceEstimate) {
         onValued?.(item, res.priceEstimate, "custom");
       }
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       onError?.(String(err));
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } finally {
-      setBroadening(false);
+      if (gen === requestGenRef.current) {
+        setBroadening(false);
+      }
     }
   }, [lastSearchRequest, item, onError, onRateLimitUpdate, onValued]);
 
   const handleInspectCorruptedJackpots = useCallback(async () => {
     if (!item || !league) return;
+    const gen = ++requestGenRef.current;
     setInspectingJackpots(true);
     onError?.(null);
     try {
@@ -363,19 +394,27 @@ export function useTradePricing({
         baseType: item.baseType,
         statusOption,
       });
+      if (gen !== requestGenRef.current) return;
       setJackpotInspection(res);
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       onError?.(String(err));
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } finally {
-      setInspectingJackpots(false);
+      if (gen === requestGenRef.current) {
+        setInspectingJackpots(false);
+      }
     }
   }, [item, league, statusOption, onError, onRateLimitUpdate]);
 
@@ -398,13 +437,23 @@ export function useTradePricing({
     });
     if (!finReq) return;
 
+    const gen = ++requestGenRef.current;
     setCheckingPolishRoi(true);
     onError?.(null);
     try {
-      let baseRes = await api.searchTradePrice(baseReq);
-      onRateLimitUpdate?.(baseRes.rateLimit);
+      const canReuseBase =
+        tradeResult !== null &&
+        lastSearchRequest !== null &&
+        JSON.stringify(lastSearchRequest) === JSON.stringify(baseReq);
+      let baseRes = canReuseBase
+        ? tradeResult
+        : await api.searchTradePrice(baseReq);
+      if (gen !== requestGenRef.current) return;
+      if (!canReuseBase) {
+        onRateLimitUpdate?.(baseRes.rateLimit);
+      }
       if (
-        !baseRes.priceEstimate &&
+        (baseRes.total <= 1 || !baseRes.priceEstimate) &&
         canAutoBroadenRequest(baseReq) &&
         baseRes.rateLimit.status !== "circuit_open"
       ) {
@@ -415,14 +464,16 @@ export function useTradePricing({
         );
         if (JSON.stringify(broadenedBase) !== JSON.stringify(baseReq)) {
           baseRes = await api.searchTradePrice(broadenedBase);
+          if (gen !== requestGenRef.current) return;
           onRateLimitUpdate?.(baseRes.rateLimit);
         }
       }
 
       let finRes = await api.searchTradePrice(finReq);
+      if (gen !== requestGenRef.current) return;
       onRateLimitUpdate?.(finRes.rateLimit);
       if (
-        !finRes.priceEstimate &&
+        (finRes.total <= 1 || !finRes.priceEstimate) &&
         canAutoBroadenRequest(finReq) &&
         finRes.rateLimit.status !== "circuit_open"
       ) {
@@ -433,6 +484,7 @@ export function useTradePricing({
         );
         if (JSON.stringify(broadenedFin) !== JSON.stringify(finReq)) {
           finRes = await api.searchTradePrice(broadenedFin);
+          if (gen !== requestGenRef.current) return;
           onRateLimitUpdate?.(finRes.rateLimit);
         }
       }
@@ -479,15 +531,29 @@ export function useTradePricing({
         );
       }
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       onError?.(String(err));
       api
         .getRateLimitStatus()
-        .then((rl) => onRateLimitUpdate?.(rl))
+        .then((rl) => {
+          if (gen === requestGenRef.current) onRateLimitUpdate?.(rl);
+        })
         .catch(() => {});
     } finally {
-      setCheckingPolishRoi(false);
+      if (gen === requestGenRef.current) {
+        setCheckingPolishRoi(false);
+      }
     }
-  }, [item, league, statusOption, onError, onRateLimitUpdate, onValued]);
+  }, [
+    item,
+    league,
+    statusOption,
+    tradeResult,
+    lastSearchRequest,
+    onError,
+    onRateLimitUpdate,
+    onValued,
+  ]);
 
   return {
     selections,

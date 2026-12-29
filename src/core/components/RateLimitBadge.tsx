@@ -10,7 +10,7 @@ export function RateLimitBadge({ snapshot, compact = false }: Props) {
   if (!snapshot || snapshot.status === "ready") {
     return (
       <div
-        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-950/50 px-2.5 py-1 text-xs font-medium text-emerald-300"
+        className="inline-flex items-center gap-1.5 rounded-none border border-emerald-500/35 bg-emerald-950/60 px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-300"
         title={
           snapshot?.rules?.length
             ? `Policy: ${snapshot.policy} (${snapshot.rules
@@ -27,7 +27,7 @@ export function RateLimitBadge({ snapshot, compact = false }: Props) {
 
   if (snapshot.status === "throttled") {
     return (
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-950/60 px-2.5 py-1 text-xs font-medium text-amber-300">
+      <div className="inline-flex items-center gap-1.5 rounded-none border border-amber-500/45 bg-amber-950/60 px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-amber-300">
         <Clock className="h-3.5 w-3.5" />
         <span>Cooldown {snapshot.waitSeconds}s</span>
       </div>
@@ -35,7 +35,7 @@ export function RateLimitBadge({ snapshot, compact = false }: Props) {
   }
 
   return (
-    <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-950/60 px-2.5 py-1 text-xs font-medium text-rose-300">
+    <div className="inline-flex items-center gap-1.5 rounded-none border border-rose-500/45 bg-rose-950/60 px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-rose-300">
       <ShieldAlert className="h-3.5 w-3.5" />
       <span>Circuit Open ({snapshot.waitSeconds}s)</span>
     </div>

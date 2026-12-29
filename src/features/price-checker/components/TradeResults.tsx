@@ -199,6 +199,37 @@ export function TradeResults({
         </div>
       )}
 
+      {/* Market Manipulation / Outlier Filter Alert */}
+      {est &&
+        ((est.priceFixSuspectsCount ?? 0) > 0 ||
+          (est.duplicateSellerSkippedCount ?? 0) >= 2) && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-950/30 px-3.5 py-2 text-xs text-rose-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <div className="min-w-0">
+              <span className="font-semibold text-rose-300">
+                Market Manipulation Filter Active:
+              </span>{" "}
+              <span className="text-rose-100/90">
+                {[
+                  (est.priceFixSuspectsCount ?? 0) > 0
+                    ? `${est.priceFixSuspectsCount} suspected whisper price-fixer${
+                        est.priceFixSuspectsCount === 1 ? "" : "s"
+                      }`
+                    : null,
+                  (est.duplicateSellerSkippedCount ?? 0) >= 2
+                    ? `${est.duplicateSellerSkippedCount} duplicate-seller cartel listing${
+                        est.duplicateSellerSkippedCount === 1 ? "" : "s"
+                      }`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" and ")}{" "}
+                excluded from the recommended price.
+              </span>
+            </div>
+          </div>
+        )}
+
       {/* Clean summary header */}
       <div className="rounded-xl border border-stone-800 bg-stone-900/60 px-3.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -558,7 +589,7 @@ function ListingCard({
       </button>
 
       {expanded && totalMods > 0 && (
-        <div className="border-t border-stone-800/80 bg-[#12110f] px-3.5 py-2.5 space-y-1">
+        <div className="border-t border-outline-variant bg-surface-container-lowest px-3.5 py-2.5 space-y-1">
           {listing.enchantMods.map((m, i) => (
             <ModLine key={`enc-${i}`} mod={m} tag="ENC" color="text-teal-300" />
           ))}

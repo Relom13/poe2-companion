@@ -91,6 +91,12 @@ pub fn resolve_material(
         div * 0.15
     } else if lower.contains("coronation") {
         div * 0.10
+    } else if lower.contains("omen of corruption") {
+        div * 0.55
+    } else if lower.contains("crystallisation") {
+        div * 0.80
+    } else if lower.starts_with("perfect essence") {
+        div * 1.15
     } else if lower.starts_with("greater essence") {
         if lower.contains("speed") || lower.contains("sorcery") || lower.contains("ruin") {
             div * 0.45
@@ -99,6 +105,14 @@ pub fn resolve_material(
         }
     } else if lower.starts_with("essence of") {
         4.0
+    } else if lower.contains("fracturing orb") {
+        div * 2.5
+    } else if lower.contains("soul core") {
+        div * 0.35
+    } else if lower.contains("catalyst") {
+        (rates.chaos_to_exalted * 0.5).max(1.5)
+    } else if lower.contains("rune") {
+        0.5
     } else {
         1.0
     };
@@ -156,11 +170,20 @@ pub fn group_weight_with_floor(
     min_tier: Option<u32>,
     mod_level_floor: u32,
 ) -> (u32, usize) {
+    let max_unlocked_ilvl = group
+        .tiers
+        .iter()
+        .filter(|t| t.min_ilvl <= ilvl)
+        .map(|t| t.min_ilvl)
+        .max()
+        .unwrap_or(0);
+    let effective_floor = mod_level_floor.min(max_unlocked_ilvl);
+
     let mut sum = 0u32;
     let mut count = 0usize;
     for tier in &group.tiers {
         if tier.min_ilvl <= ilvl
-            && tier.min_ilvl >= mod_level_floor
+            && tier.min_ilvl >= effective_floor
             && min_tier.map(|mt| tier.tier <= mt).unwrap_or(true)
         {
             sum += tier.weight;
@@ -589,19 +612,29 @@ pub fn plan_add_routes(
         let p_reveal_3_side = 1.0 - (1.0 - p_single_side).powi(3);
         let p_reveal_6_side = 1.0 - (1.0 - p_single_side).powi(6);
 
+        let is_full_6 = !target_side_open && !other_side_open;
+        let use_unrestricted_base = other_side_open || is_full_6;
+        let can_lock_side = other_side_open || is_full_6;
+        let des_risk = if target_side_open {
+            RiskLevel::Safe
+        } else {
+            RiskLevel::Medium
+        };
         let omen_necro = format!("Omen of {omen_prefix_word} Necromancy");
+        let strip_cost = resolve_material("Omen of Light", 1.0, economy, rates).total_price_exalted
+            + resolve_material("Orb of Annulment", 1.0, economy, rates).total_price_exalted;
 
         // Path 1: Preserved Bone (standard 3-choice Well of Souls reveal)
-        routes.push(build_route(
+        let mut bone_route = build_route(
             "desecrate_bone",
             &format!("{bone} (Well of Souls Reveal)"),
             "Abyssal Desecration",
-            if other_side_open { p_reveal_3_unrestricted } else { p_reveal_3_side },
-            if target_side_open { RiskLevel::Safe } else { RiskLevel::Medium },
+            if use_unrestricted_base { p_reveal_3_unrestricted } else { p_reveal_3_side },
+            des_risk,
             if target_side_open {
-                format!("Fills an open slot with a Desecrated mod (pick 1 of 3 choices). Removable later with Omen of Light.")
+                "Fills an open slot with a Desecrated mod (pick 1 of 3 choices). Removable later with Omen of Light.".to_string()
             } else {
-                format!("No open {side_name} slot — Desecration will replace a random modifier unless a slot is opened first.")
+                format!("No open {side_name} slot — Desecration will overwrite an existing modifier (removable later with Omen of Light).")
             },
             vec![CraftingStep {
                 order: 1,
@@ -613,19 +646,31 @@ pub fn plan_add_routes(
                 "3 choices per reveal — far better odds than a single Exalt".to_string(),
                 "Reversible later with Omen of Light + Orb of Annulment".to_string(),
             ],
-            vec!["Only 1 Desecrated modifier can exist on an item at a time".to_string()],
+            vec![
+                "Only 1 Desecrated modifier can exist on an item at a time".to_string(),
+                format!("Includes ~{} per failed reveal for Omen of Light + Annulment retry", rates.format_exalted(strip_cost)),
+            ],
             rates,
-        ));
+        );
+        let bone_p = if use_unrestricted_base { p_reveal_3_unrestricted } else { p_reveal_3_side }.clamp(0.0005, 1.0);
+        let bone_ev = bone_route.cost_per_attempt_exalted / bone_p + (1.0 / bone_p - 1.0) * strip_cost;
+        bone_route.expected_cost_exalted = round2(bone_ev);
+        bone_route.expected_cost_label = rates.format_exalted(bone_ev);
+        routes.push(bone_route);
 
         // Path 2: Omen of Sinistral/Dextral Necromancy + Preserved Bone
-        if other_side_open {
-            routes.push(build_route(
+        if can_lock_side {
+            let mut necro_route = build_route(
                 "desecrate_omen_necro",
                 &format!("{omen_necro} + {bone}"),
                 "Side-Locked Desecrate",
                 p_reveal_3_side,
-                RiskLevel::Safe,
-                format!("Guarantees all 3 Well of Souls choices are {side_name}es."),
+                des_risk,
+                if target_side_open {
+                    format!("Guarantees all 3 Well of Souls choices are {side_name}es.")
+                } else {
+                    format!("Guarantees all 3 Well of Souls choices are {side_name}es, overwriting an existing mod.")
+                },
                 vec![
                     CraftingStep {
                         order: 1,
@@ -640,10 +685,18 @@ pub fn plan_add_routes(
                         note: format!("Pick 1 of 3 {side_name} choices."),
                     },
                 ],
-                vec![format!("Eliminates all opposite-side mods from the 3 choices")],
-                vec!["Adds Necromancy Omen cost per attempt".to_string()],
+                vec!["Eliminates all opposite-side mods from the 3 choices".to_string()],
+                vec![
+                    "Adds Necromancy Omen cost per attempt".to_string(),
+                    format!("Includes ~{} per failed reveal for Omen of Light + Annulment retry", rates.format_exalted(strip_cost)),
+                ],
                 rates,
-            ));
+            );
+            let necro_p = p_reveal_3_side.clamp(0.0005, 1.0);
+            let necro_ev = necro_route.cost_per_attempt_exalted / necro_p + (1.0 / necro_p - 1.0) * strip_cost;
+            necro_route.expected_cost_exalted = round2(necro_ev);
+            necro_route.expected_cost_label = rates.format_exalted(necro_ev);
+            routes.push(necro_route);
         }
 
         // Path 3: Omen of Abyssal Echoes + (Necromancy) + Preserved Bone (6 total choices!)
@@ -653,7 +706,7 @@ pub fn plan_add_routes(
             materials: vec![resolve_material("Omen of Abyssal Echoes", 1.0, economy, rates)],
             note: "Allows rerolling the 3 Well of Souls choices once (6 total choices seen!).".to_string(),
         }];
-        if other_side_open {
+        if can_lock_side {
             echo_steps.push(CraftingStep {
                 order: 2,
                 action: format!("Activate {omen_necro}"),
@@ -662,27 +715,39 @@ pub fn plan_add_routes(
             });
         }
         echo_steps.push(CraftingStep {
-            order: if other_side_open { 3 } else { 2 },
+            order: if can_lock_side { 3 } else { 2 },
             action: format!("Apply {bone} and reveal (reroll if miss)"),
             materials: vec![resolve_material(bone, 1.0, economy, rates)],
             note: "Highest single-attempt probability to hit an exclusive Desecrated endgame mod.".to_string(),
         });
 
-        routes.push(build_route(
+        let mut echo_route = build_route(
             "desecrate_abyssal_echoes",
             &format!("Omen of Abyssal Echoes + {bone}"),
             "Double Reveal (6 Choices)",
             p_reveal_6_side,
-            RiskLevel::Safe,
-            "Sees up to 6 Well of Souls choices in one attempt without touching existing non-desecrated mods.".to_string(),
+            des_risk,
+            if target_side_open {
+                "Sees up to 6 Well of Souls choices in one attempt without touching existing non-desecrated mods.".to_string()
+            } else {
+                "Sees up to 6 Well of Souls choices in one attempt, overwriting an existing modifier.".to_string()
+            },
             echo_steps,
             vec![
                 "Highest odds to hit rare Abyssal/Desecrated mods".to_string(),
                 "Pairs cleanly with Omen of Light for safe endgame retries".to_string(),
             ],
-            vec!["Higher upfront Omen cost per reveal".to_string()],
+            vec![
+                "Higher upfront Omen cost per reveal".to_string(),
+                format!("Includes ~{} per failed reveal for Omen of Light + Annulment retry", rates.format_exalted(strip_cost)),
+            ],
             rates,
-        ));
+        );
+        let echo_p = p_reveal_6_side.clamp(0.0005, 1.0);
+        let echo_ev = echo_route.cost_per_attempt_exalted / echo_p + (1.0 / echo_p - 1.0) * strip_cost;
+        echo_route.expected_cost_exalted = round2(echo_ev);
+        echo_route.expected_cost_label = rates.format_exalted(echo_ev);
+        routes.push(echo_route);
 
         routes.sort_by(|a, b| {
             a.expected_cost_exalted
@@ -706,38 +771,51 @@ pub fn plan_add_routes(
 
     match item.rarity {
         ItemRarity::Normal => {
-            // Route 1: Essence of <Tag> (Normal -> Magic deterministic tag)
+            // Route 1: Transmute → Essence (PoE 2 0.3.0+: Essences upgrade Magic → Rare, not Normal → Magic!)
             if let Some(ref ess_name) = target.essence_name {
                 let ess_pool = essence_tag_pool_weight(&pool, &occupied, ess_name, ilvl, None)
                     .max(target_weight);
                 let prob = target_weight as f64 / ess_pool as f64;
-                let mat = resolve_material(ess_name, 1.0, economy, rates);
+                let g_ess_name = target.greater_essence_name.as_deref().unwrap_or(ess_name);
                 routes.push(build_route(
                     "normal_essence",
-                    &format!("{ess_name} (Targeted Upgrade)"),
-                    "Essence Starter",
+                    &format!("Transmutation → {g_ess_name}"),
+                    "Essence Starter (0.3.0+)",
                     prob,
                     RiskLevel::Safe,
-                    "Clean Normal base — guarantees a modifier matching this Essence's tag.".to_string(),
-                    vec![CraftingStep {
-                        order: 1,
-                        action: format!("Apply {ess_name} to the Normal base"),
-                        materials: vec![mat],
-                        note: "Upgrades Normal → Magic with a guaranteed tag-matched modifier.".to_string(),
-                    }],
+                    "In PoE 2 0.3.0+, Essences upgrade Magic → Rare. Transmute the Normal base to Magic first, then apply the Essence.".to_string(),
                     vec![
-                        "Eliminates all unrelated mod tags from the pool".to_string(),
-                        "Very low cost on Normal crafting bases".to_string(),
+                        CraftingStep {
+                            order: 1,
+                            action: "Apply Orb of Transmutation".to_string(),
+                            materials: vec![resolve_material("Orb of Transmutation", 1.0, economy, rates)],
+                            note: "Upgrades Normal → Magic (1 modifier) so an Essence can be applied.".to_string(),
+                        },
+                        CraftingStep {
+                            order: 2,
+                            action: format!("Apply {g_ess_name} to the Magic item"),
+                            materials: vec![resolve_material(g_ess_name, 1.0, economy, rates)],
+                            note: "Upgrades Magic → Rare with a guaranteed tag-matched modifier.".to_string(),
+                        },
+                    ],
+                    vec![
+                        "Eliminates all unrelated mod tags from the Essence pool".to_string(),
+                        "Follows current PoE 2 0.3.0+ Magic → Rare Essence rules".to_string(),
                     ],
                     vec!["Requires a fresh Normal base if it misses the desired tier".to_string()],
                     rates,
                 ));
             }
 
-            // Route 2: Orb of Transmutation + Orb of Augmentation
+            // Route 2: Orb of Transmutation + Orb of Augmentation (exact probability)
+            let other_side_w = match target.side {
+                ModSide::Prefix => open_suffix_w,
+                ModSide::Suffix => open_prefix_w,
+            };
             let p_trans = target_weight as f64 / both_sides_weight as f64;
-            let p_aug = target_weight as f64 / side_weight as f64;
-            let p_combined = 1.0 - (1.0 - p_trans) * (1.0 - 0.5 * p_aug);
+            let p_aug_given_other = target_weight as f64 / side_weight as f64;
+            let aug_qty = round2(other_side_w as f64 / both_sides_weight as f64);
+            let p_combined = p_trans + (other_side_w as f64 / both_sides_weight as f64) * p_aug_given_other;
             routes.push(build_route(
                 "normal_transmute_aug",
                 "Transmutation + Augmentation",
@@ -755,8 +833,11 @@ pub fn plan_add_routes(
                     CraftingStep {
                         order: 2,
                         action: "Apply Orb of Augmentation if target side is still open".to_string(),
-                        materials: vec![resolve_material("Orb of Augmentation", 1.0, economy, rates)],
-                        note: "Adds the missing Prefix or Suffix to reach 2 Magic mods.".to_string(),
+                        materials: vec![resolve_material("Orb of Augmentation", aug_qty, economy, rates)],
+                        note: format!(
+                            "Expected {:.0}% of bases roll the opposite side first and use an Augmentation.",
+                            aug_qty * 100.0
+                        ),
                     },
                 ],
                 vec!["Cheapest possible currency per attempt".to_string()],
@@ -915,7 +996,7 @@ pub fn plan_add_routes(
                                 order: 1,
                                 action: format!("Activate {omen_ex} in your inventory"),
                                 materials: vec![resolve_material(&omen_ex, 1.0, economy, rates)],
-                                note: format!("Prevents wasting the Exalt on the opposite affix side."),
+                                note: "Prevents wasting the Exalt on the opposite affix side.".to_string(),
                             },
                             CraftingStep {
                                 order: 2,
@@ -1028,17 +1109,36 @@ pub fn plan_add_routes(
                 }
 
                 // Route 3: Omen of Greater Exaltation (when >= 2 total open slots)
+                let target_side_open_count = match target.side {
+                    ModSide::Prefix => open_p,
+                    ModSide::Suffix => open_s,
+                };
                 if (open_p + open_s) >= 2 {
+                    let other_side_w = match target.side {
+                        ModSide::Prefix => open_suffix_w,
+                        ModSide::Suffix => open_prefix_w,
+                    };
                     let p1 = target_weight as f64 / denom as f64;
-                    let p2 = target_weight as f64 / (denom.saturating_sub(target_weight / 2)).max(target_weight) as f64;
-                    let prob_greater = (1.0 - (1.0 - p1) * (1.0 - p2)).min(0.95);
+                    let prob_greater = if target_side_open_count == 1 && other_side_open {
+                        // Slam #1 filling the target side with a non-target mod blocks Slam #2 from target side!
+                        let p_opp_first = other_side_w as f64 / both_sides_weight as f64;
+                        let p2_given_opp = target_weight as f64 / denom.max(target_weight) as f64;
+                        (p1 + p_opp_first * p2_given_opp).min(0.95)
+                    } else {
+                        let p2 = target_weight as f64 / (denom.saturating_sub(target_weight / 2)).max(target_weight) as f64;
+                        (1.0 - (1.0 - p1) * (1.0 - p2)).min(0.95)
+                    };
                     routes.push(build_route(
                         "rare_greater_exalt",
                         "Omen of Greater Exaltation + Exalted Orb",
                         "Double Slam",
                         prob_greater,
                         RiskLevel::Low,
-                        "Adds 2 modifiers in one Exalt — higher hit chance, but fills 2 open slots at once.".to_string(),
+                        if target_side_open_count == 1 && other_side_open {
+                            "Adds 2 mods in one Exalt. Because only 1 target-side slot is open, missing on Slam #1 blocks Slam #2 unless Slam #1 lands on the opposite side.".to_string()
+                        } else {
+                            "Adds 2 modifiers in one Exalt — higher hit chance, but fills 2 open slots at once.".to_string()
+                        },
                         vec![
                             CraftingStep {
                                 order: 1,
@@ -1050,10 +1150,10 @@ pub fn plan_add_routes(
                                 order: 2,
                                 action: "Apply Exalted Orb".to_string(),
                                 materials: vec![resolve_material("Exalted Orb", 1.0, economy, rates)],
-                                note: "Two independent rolls toward your target modifier.".to_string(),
+                                note: "Two rolls toward your target modifier (respecting side slot caps).".to_string(),
                             },
                         ],
-                        vec!["Nearly doubles single-click odds when ≥2 slots are open".to_string()],
+                        vec!["Improves single-click odds when ≥2 slots are open".to_string()],
                         vec!["Can fill an extra slot with an unwanted filler mod".to_string()],
                         rates,
                     ));
@@ -1177,8 +1277,71 @@ pub fn plan_add_routes(
                     }
                 }
 
-                // Omen of Sinistral/Dextral Erasure + Chaos Orb (when target side has mods & we want to protect opposite half)
-                if side_removable > 0 {
+                // Perfect Essence (PoE 2 0.3.0+ Rare replacement: removes 1 random non-fractured mod, adds guaranteed target mod)
+                if let Some(ref g_ess) = target.greater_essence_name {
+                    let p_ess = g_ess.replacen("Greater Essence", "Perfect Essence", 1);
+                    let ess_pool = essence_tag_pool_weight(&pool, &occupied, g_ess, ilvl, None)
+                        .max(target_weight);
+                    let prob_p_ess = target_weight as f64 / ess_pool as f64;
+                    routes.push(build_route(
+                        "rare_perfect_essence",
+                        &format!("{p_ess} (Replace Random Mod)"),
+                        "Perfect Essence (0.3.0+)",
+                        prob_p_ess,
+                        RiskLevel::Medium,
+                        format!(
+                            "Removes 1 of {} non-fractured mods at random and guarantees a modifier from this Essence's tag pool.",
+                            removable_mods.len()
+                        ),
+                        vec![CraftingStep {
+                            order: 1,
+                            action: format!("Apply {p_ess} directly to the Rare item"),
+                            materials: vec![resolve_material(&p_ess, 1.0, economy, rates)],
+                            note: "PoE 2 0.3.0+ mechanic: replaces 1 random non-fractured mod with a guaranteed Essence-tagged mod.".to_string(),
+                        }],
+                        vec![
+                            "Guaranteed tag-matched mod even on a full Rare item".to_string(),
+                            "Can pair with Omen of Crystallisation to protect the opposite side".to_string(),
+                        ],
+                        vec!["Can remove a good non-fractured mod unless protected with Crystallisation".to_string()],
+                        rates,
+                    ));
+
+                    // Optional Omen of Sinistral/Dextral Crystallisation protection
+                    if side_removable > 0 {
+                        let omen_cryst = format!("Omen of {omen_prefix_word} Crystallisation");
+                        routes.push(build_route(
+                            "rare_perfect_essence_cryst",
+                            &format!("{omen_cryst} + {p_ess}"),
+                            "Side-Protected Essence",
+                            prob_p_ess,
+                            RiskLevel::Low,
+                            format!(
+                                "Forces {p_ess} to remove ONLY a {side_name} while preserving the opposite half 100%."
+                            ),
+                            vec![
+                                CraftingStep {
+                                    order: 1,
+                                    action: format!("Activate {omen_cryst}"),
+                                    materials: vec![resolve_material(&omen_cryst, 1.0, economy, rates)],
+                                    note: format!("Protects all opposite-side mods from {p_ess} removal."),
+                                },
+                                CraftingStep {
+                                    order: 2,
+                                    action: format!("Apply {p_ess}"),
+                                    materials: vec![resolve_material(&p_ess, 1.0, economy, rates)],
+                                    note: "Replaces 1 mod on the target side with a guaranteed Essence-tagged mod.".to_string(),
+                                },
+                            ],
+                            vec!["100% protects the finished opposite affix half".to_string()],
+                            vec!["High upfront cost (Perfect Essence + Crystallisation Omen)".to_string()],
+                            rates,
+                        ));
+                    }
+                }
+
+                // Omen of Sinistral/Dextral Erasure + Chaos Orb (only recommend in Add when target side is FULL)
+                if !target_side_open && side_removable > 0 {
                     let omen_erasure = format!("Omen of {omen_prefix_word} Erasure");
                     let prob_erasure = target_weight as f64 / if other_side_open { both_sides_weight } else { side_weight } as f64;
                     routes.push(build_route(
@@ -1336,7 +1499,7 @@ pub fn plan_add_routes(
                                     materials: vec![resolve_material(cname, 1.0, economy, rates)],
                                     note: format!("Prunes low tiers below iLvl {floor_lvl} on the newly rolled modifier."),
                                 }],
-                                vec![format!("Significantly higher T1/T2 odds than standard Chaos Orb")],
+                                vec!["Significantly higher T1/T2 odds than standard Chaos Orb".to_string()],
                                 vec!["Still removes a random unfractured mod unless paired with an Omen".to_string()],
                                 rates,
                             ));
@@ -1383,9 +1546,22 @@ pub fn plan_remove_routes(
         .find(|m| m.id == existing_mod_id)
         .ok_or_else(|| format!("Modifier `{existing_mod_id}` not found on this item."))?;
 
+    let pool = build_mod_pool_for_item(item);
+    let ilvl = item.item_level.unwrap_or(82);
+
     let target_side = match target_mod.kind {
         ModifierKind::Prefix => Some(ModSide::Prefix),
         ModifierKind::Suffix => Some(ModSide::Suffix),
+        ModifierKind::Desecrated => {
+            if target_mod.tags.iter().any(|t| t == "suffix") {
+                Some(ModSide::Suffix)
+            } else if target_mod.tags.iter().any(|t| t == "prefix") {
+                Some(ModSide::Prefix)
+            } else {
+                match_modifier_to_group(target_mod, &pool).map(|g| g.side)
+            }
+        }
+        ModifierKind::Explicit => match_modifier_to_group(target_mod, &pool).map(|g| g.side),
         _ => None,
     };
 
@@ -1420,9 +1596,6 @@ pub fn plan_remove_routes(
         });
     }
 
-    let pool = build_mod_pool_for_item(item);
-    let ilvl = item.item_level.unwrap_or(82);
-
     let removable: Vec<_> = item
         .modifiers
         .iter()
@@ -1445,6 +1618,19 @@ pub fn plan_remove_routes(
             .filter(|m| match (m.kind.clone(), side) {
                 (ModifierKind::Prefix, ModSide::Prefix) => true,
                 (ModifierKind::Suffix, ModSide::Suffix) => true,
+                (ModifierKind::Desecrated, s) => {
+                    let inferred = if m.tags.iter().any(|t| t == "suffix") {
+                        Some(ModSide::Suffix)
+                    } else if m.tags.iter().any(|t| t == "prefix") {
+                        Some(ModSide::Prefix)
+                    } else {
+                        match_modifier_to_group(m, &pool).map(|g| g.side)
+                    };
+                    inferred == Some(s)
+                }
+                (ModifierKind::Explicit, s) => {
+                    match_modifier_to_group(m, &pool).map(|g| g.side) == Some(s)
+                }
                 _ => false,
             })
             .count()
@@ -1453,9 +1639,10 @@ pub fn plan_remove_routes(
         total_removable
     };
 
-    // Determine if this mod is the lowest-iLvl removable mod (Omen of Whittling deterministic target!)
+    // Determine if this mod is the lowest-iLvl removable mod (and count ties!)
     let mut min_ilvl_req = u32::MAX;
     let mut target_ilvl_req = 50u32;
+    let mut reqs: Vec<(&str, u32)> = Vec::with_capacity(removable.len());
     for m in &removable {
         let g = match_modifier_to_group(m, &pool);
         let req = estimate_existing_mod_ilvl(m, g, ilvl).unwrap_or(50);
@@ -1465,8 +1652,10 @@ pub fn plan_remove_routes(
         if m.id == target_mod.id {
             target_ilvl_req = req;
         }
+        reqs.push((m.id.as_str(), req));
     }
     let is_lowest_ilvl = target_ilvl_req <= min_ilvl_req;
+    let tied_lowest_count = reqs.iter().filter(|(_, r)| *r == min_ilvl_req).count().max(1);
 
     let mut warnings = Vec::new();
     let mut routes: Vec<CraftingRoute> = Vec::new();
@@ -1503,17 +1692,39 @@ pub fn plan_remove_routes(
         ));
     }
 
-    // 1. Omen of Whittling + Chaos Orb (100% deterministic if lowest iLvl!)
+    // 1. Omen of Whittling + Chaos Orb (100% deterministic only if uniquely lowest iLvl!)
     if item.rarity == ItemRarity::Rare && is_lowest_ilvl {
+        let whittle_prob = 1.0 / tied_lowest_count as f64;
+        let is_tied = tied_lowest_count > 1;
+        if is_tied {
+            warnings.push(format!(
+                "Omen of Whittling tie warning: {tied_lowest_count} modifiers share the lowest estimated iLvl (~iLvl {target_ilvl_req}). Check the in-game orange highlight before clicking!"
+            ));
+        }
         routes.push(build_route(
             "remove_whittling",
             "Omen of Whittling + Chaos Orb",
-            "Deterministic Removal",
-            1.0,
-            RiskLevel::Safe,
-            format!(
-                "Estimated lowest-iLvl mod (~iLvl {target_ilvl_req}). Omen of Whittling highlights and removes it with 0% brick risk! (Verify orange highlight in-game before clicking.)"
-            ),
+            if is_tied {
+                "Tied Lowest-iLvl Removal"
+            } else {
+                "Deterministic Removal"
+            },
+            whittle_prob,
+            if is_tied {
+                RiskLevel::Medium
+            } else {
+                RiskLevel::Safe
+            },
+            if is_tied {
+                format!(
+                    "{tied_lowest_count} mods tie at estimated lowest iLvl (~iLvl {target_ilvl_req}) — {:.0}% chance to highlight this mod. Verify the orange highlight in-game before clicking!",
+                    whittle_prob * 100.0
+                )
+            } else {
+                format!(
+                    "Estimated lowest-iLvl mod (~iLvl {target_ilvl_req}). Omen of Whittling highlights and removes it with 0% brick risk! (Verify orange highlight in-game before clicking.)"
+                )
+            },
             vec![
                 CraftingStep {
                     order: 1,
@@ -1529,10 +1740,21 @@ pub fn plan_remove_routes(
                 },
             ],
             vec![
-                "100% deterministic removal — zero risk of bricking your T1/T2 mods".to_string(),
+                if is_tied {
+                    "Protects all higher-iLvl mods from being removed".to_string()
+                } else {
+                    "100% deterministic removal — zero risk of bricking your T1/T2 mods".to_string()
+                },
                 "Immediately rolls a replacement modifier".to_string(),
             ],
-            vec!["Expensive Omen — worth it only when protecting valuable anchor mods".to_string()],
+            if is_tied {
+                vec![
+                    format!("{tied_lowest_count}-way tie at ~iLvl {target_ilvl_req} (verify in-game preview)"),
+                    "Expensive Omen — worth it only when protecting valuable anchor mods".to_string(),
+                ]
+            } else {
+                vec!["Expensive Omen — worth it only when protecting valuable anchor mods".to_string()]
+            },
             rates,
         ));
     } else if item.rarity == ItemRarity::Rare {

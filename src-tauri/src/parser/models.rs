@@ -47,6 +47,8 @@ pub struct WeaponStats {
     pub fire_damage: Option<DamageRange>,
     pub cold_damage: Option<DamageRange>,
     pub lightning_damage: Option<DamageRange>,
+    #[serde(default)]
+    pub extra_elemental_damage: Option<DamageRange>,
     pub chaos_damage: Option<DamageRange>,
     pub critical_hit_chance: Option<f64>,
     pub attacks_per_second: Option<f64>,
@@ -65,6 +67,8 @@ pub struct DefenceStats {
     pub ward: Option<u32>,
     pub block_chance: Option<u32>,
     pub spirit: Option<u32>,
+    #[serde(default)]
+    pub charm_slots: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -84,6 +88,10 @@ pub struct ItemFlags {
     pub mirrored: bool,
     pub fractured: bool,
     pub sanitised: bool,
+    #[serde(default)]
+    pub sanctified: bool,
+    #[serde(default)]
+    pub split: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

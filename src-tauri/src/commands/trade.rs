@@ -97,3 +97,41 @@ pub async fn open_official_trade_url(app: AppHandle, url: String) -> Result<(), 
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
 }
+
+pub fn validate_external_https_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    let Some(after_scheme) = trimmed.strip_prefix("https://") else {
+        return Err("Refusing to open non-HTTPS URL.".to_string());
+    };
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Refusing to open malformed URL.".to_string());
+    }
+    let host = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || !host.contains('.') {
+        return Err("Refusing to open URL without a valid HTTPS host.".to_string());
+    }
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let validated = validate_external_https_url(&url)?;
+    app.opener()
+        .open_url(validated, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_external_https_url;
+
+    #[test]
+    fn allows_valid_https_planner_urls_and_rejects_unsafe_schemes() {
+        assert!(validate_external_https_url("https://maxroll.gg/poe2/passive-tree/abc").is_ok());
+        assert!(validate_external_https_url("https://www.poe-vault.com/poe2/tools/build-planner?hash=1").is_ok());
+        assert!(validate_external_https_url("http://example.com").is_err());
+        assert!(validate_external_https_url("file:///C:/Windows/System32/cmd.exe").is_err());
+        assert!(validate_external_https_url("javascript:alert(1)").is_err());
+        assert!(validate_external_https_url("https://").is_err());
+    }
+}

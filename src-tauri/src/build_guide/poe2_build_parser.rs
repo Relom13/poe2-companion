@@ -85,14 +85,13 @@ pub fn parse_poe2_build_json(raw_json: &str) -> Result<Pob2Build, String> {
                 is_support: false,
             });
             for sup in &sk.support_skills {
-                let sup_is_support = sup.to_ascii_lowercase().contains("support");
                 gems.push(GemEntry {
                     name: prettify_gem_metadata_id(sup),
                     gem_id: sup.clone(),
                     level: 20,
                     quality: 0,
                     enabled: true,
-                    is_support: sup_is_support,
+                    is_support: true,
                 });
             }
             SkillGroup {
@@ -268,12 +267,12 @@ pub fn strip_poe2_markup(input: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '<' {
-            if let Some(close) = chars[i + 1..].iter().position(|&c| c == '>') {
-                i = i + 1 + close + 1;
-                if i < chars.len() && chars[i] == '{' {
-                    i += 1;
+            if let Some(rel_close) = chars[i + 1..].iter().position(|&c| c == '>') {
+                let close = i + 1 + rel_close;
+                if close + 1 < chars.len() && chars[close + 1] == '{' {
+                    i = close + 2;
+                    continue;
                 }
-                continue;
             }
         }
         if chars[i] == '{' || chars[i] == '}' {

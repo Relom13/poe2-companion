@@ -24,15 +24,15 @@ export interface CraftingModGroupView {
   tags: string[];
   tiers: CraftingModTier[];
   availableTiersCount: number;
-  bestAvailableTier?: number;
+  bestAvailableTier?: number | null;
   minIlvlRequired: number;
-  essenceName?: string;
-  greaterEssenceName?: string;
+  essenceName?: string | null;
+  greaterEssenceName?: string | null;
   availability: ModAvailability;
-  blockedReason?: string;
-  existingModId?: string;
-  existingModText?: string;
-  existingTier?: number;
+  blockedReason?: string | null;
+  existingModId?: string | null;
+  existingModText?: string | null;
+  existingTier?: number | null;
   existingIsFractured: boolean;
   anyTierChancePct: number;
   topTierChancePct: number;
@@ -46,24 +46,24 @@ export type RecommendationPriority = "high" | "medium" | "low";
 export interface CraftingRecommendation {
   kind: RecommendationKind;
   priority: RecommendationPriority;
-  side?: ModSide;
-  modGroupId?: string;
-  existingModId?: string;
+  side?: ModSide | null;
+  modGroupId?: string | null;
+  existingModId?: string | null;
   modLabel: string;
   reason: string;
-  bestRouteSummary?: string;
-  estimatedCostLabel?: string;
-  estimatedChancePct?: number;
+  bestRouteSummary?: string | null;
+  estimatedCostLabel?: string | null;
+  estimatedChancePct?: number | null;
   isFractured: boolean;
 }
 
 export interface ExistingModAssessment {
   modId: string;
   text: string;
-  side?: ModSide;
-  tier?: number;
-  matchedGroupId?: string;
-  estimatedIlvlReq?: number;
+  side?: ModSide | null;
+  tier?: number | null;
+  matchedGroupId?: string | null;
+  estimatedIlvlReq?: number | null;
   isFractured: boolean;
   isDesecrated: boolean;
   isLowestIlvlTarget: boolean;
@@ -73,7 +73,7 @@ export interface ExistingModAssessment {
 
 export interface CraftingAnalysis {
   canCraft: boolean;
-  craftBlockReason?: string;
+  craftBlockReason?: string | null;
   detectedArchetype: string;
   itemClassLabel: string;
   defenceProfile: string;
@@ -83,12 +83,12 @@ export interface CraftingAnalysis {
   maxPrefixes: number;
   maxSuffixes: number;
   economySource: string;
-  economyUpdatedAt?: string;
+  economyUpdatedAt?: string | null;
   divineToExalted: number;
   existingMods: ExistingModAssessment[];
   recommendations: CraftingRecommendation[];
   modPool: CraftingModGroupView[];
-  craftPotential?: CraftPotentialReport;
+  craftPotential?: CraftPotentialReport | null;
   ilvlReport: IlvlBreakpointReport;
   polishReport: EndgamePolishReport;
   buildFocus: string;
@@ -202,7 +202,7 @@ export interface CraftingRoute {
   expectedCostExalted: number;
   expectedCostLabel: string;
   repeatable: boolean;
-  retryNote?: string;
+  retryNote?: string | null;
   steps: CraftingStep[];
   pros: string[];
   cons: string[];
@@ -214,9 +214,9 @@ export type CraftRouteMode = "add" | "remove";
 export interface CraftingRoutePlan {
   mode: CraftRouteMode;
   targetLabel: string;
-  targetSide?: ModSide;
-  targetGroupId?: string;
-  minTierFilter?: number;
+  targetSide?: ModSide | null;
+  targetGroupId?: string | null;
+  minTierFilter?: number | null;
   availableTiersInFilter: number;
   marketSource: string;
   warnings: string[];
@@ -226,12 +226,12 @@ export interface CraftingRoutePlan {
 export interface CraftingEconomyStatus {
   league: string;
   itemsLoaded: number;
-  updatedAt?: string;
+  updatedAt?: string | null;
 }
 
 export interface CraftSimAction {
   actionId: string;
-  essenceName?: string;
+  essenceName?: string | null;
 }
 
 export interface CraftSimStepOutcome {
@@ -255,13 +255,13 @@ export interface CraftSimResponse {
 
 export interface MonteCarloTarget {
   modGroupId: string;
-  maxTier?: number;
+  maxTier?: number | null;
 }
 
 export interface MonteCarloRequest {
   targets: MonteCarloTarget[];
   strategy: "standard" | "greater_orbs" | "perfect_orbs" | "omen_assisted" | "essence_starter";
-  trials?: number;
+  trials?: number | null;
 }
 
 export interface CostBucket {

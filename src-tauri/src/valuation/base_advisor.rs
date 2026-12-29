@@ -136,6 +136,7 @@ pub fn standard_max_sockets(item_class: &str, item_name: &str, base_type: &str) 
         || cls.contains("bow")
         || cls.contains("crossbow")
         || cls.contains("quartersta")
+        || cls.contains("warsta")
     {
         return 2;
     }
@@ -183,9 +184,12 @@ pub fn analyze_base_potential(item: &ParsedItem) -> Option<BasePotentialReport> 
     }
 
     let max_std_sockets = standard_max_sockets(&item.item_class, &item.name, &item.base_type);
-    let is_exceptional_quality = item.quality.unwrap_or(0) > 20 && !item.flags.corrupted;
-    let is_exceptional_sockets =
-        max_std_sockets > 0 && item.sockets_count > max_std_sockets && !item.flags.corrupted;
+    let is_exceptional_quality =
+        item.quality.unwrap_or(0) > 20 && !item.flags.corrupted && !item.flags.mirrored;
+    let is_exceptional_sockets = max_std_sockets > 0
+        && item.sockets_count > max_std_sockets
+        && !item.flags.corrupted
+        && !item.flags.mirrored;
     let ilvl_bp = ilvl_crafting_breakpoint(item.item_level);
 
     let chance_entry = CHANCE_BASES
@@ -201,21 +205,25 @@ pub fn analyze_base_potential(item: &ParsedItem) -> Option<BasePotentialReport> 
     let mut crafting_tips = Vec::new();
     let mut score: u8 = 0;
 
-    if item.rarity == ItemRarity::Normal && item.flags.corrupted {
+    if item.rarity == ItemRarity::Normal && (item.flags.corrupted || item.flags.mirrored) {
+        let state_label = if item.flags.mirrored {
+            "Mirrored"
+        } else {
+            "Corrupted"
+        };
         if let Some(c) = chance_entry {
             highlights.push(format!(
-                "Corrupted {} cannot be Chanced into {} or crafted with Essences.",
+                "{state_label} {} cannot be Chanced into {} or crafted with Essences.",
                 item.base_type, c.target_unique
             ));
         } else {
-            highlights.push(
-                "Corrupted Normal items cannot be crafted with Essences, Transmutation, or Orb of Chance."
-                    .to_string(),
-            );
+            highlights.push(format!(
+                "{state_label} Normal items cannot be crafted with Essences, Transmutation, or Orb of Chance."
+            ));
         }
         return Some(BasePotentialReport {
             tier: BaseAlertTier::CorruptedBaseWarning,
-            badge: "Corrupted White Base (Uncraftable)".to_string(),
+            badge: format!("{state_label} White Base (Uncraftable)"),
             score: 10,
             chance_target_unique: chance_entry.map(|c| c.target_unique.to_string()),
             ilvl_breakpoint: ilvl_bp,

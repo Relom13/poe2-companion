@@ -6,6 +6,9 @@ pub mod recommender;
 pub mod route_solver;
 pub mod simulator;
 
+pub use mod_pool::{
+    get_mod_pool_status, reload_mod_pool, ModGroupDef, ModPoolDataset, ModPoolStatus,
+};
 pub use models::{
     CraftRouteMode, CraftSimAction, CraftSimResponse, CraftingAnalysis, CraftingRoutePlan,
     IlvlBreakpointReport, MissingIlvlBreakpoint, MonteCarloRequest, MonteCarloResult,
@@ -14,11 +17,11 @@ pub use monte_carlo::run_monte_carlo_craft;
 pub use simulator::simulate_craft_step;
 
 use crate::parser::{ItemRarity, ModifierKind, ParsedItem};
-use crate::valuation::{analyze_craft_potential, CurrencyRates, EconomySnapshot};
+use crate::valuation::{analyze_craft_potential_with_economy, CurrencyRates, EconomySnapshot};
 
 use mod_pool::{
     build_mod_pool_for_item, classify_item_pool, item_pool_class_label, match_modifier_to_group,
-    DefenceProfile,
+    DefenceProfile, ItemPoolClass,
 };
 use models::{CraftingModGroupView, ModAvailability, ModSide};
 use recommender::{assess_existing_mods, build_recommendations, detect_item_archetype};
@@ -26,6 +29,22 @@ use route_solver::{group_weight_for_ilvl, occupied_group_ids, open_pool_weights}
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+/// Returns the maximum `(prefixes, suffixes)` affix capacity for a PoE 2 item class and rarity.
+/// For Normal items, returns the Rare ceiling capacity (`(2, 2)` for Jewels, `(3, 3)` otherwise).
+pub fn max_affixes_for_item(class: ItemPoolClass, rarity: &ItemRarity) -> (u8, u8) {
+    match rarity {
+        ItemRarity::Magic => (1, 1),
+        ItemRarity::Normal | ItemRarity::Rare => {
+            if class == ItemPoolClass::Jewel {
+                (2, 2)
+            } else {
+                (3, 3)
+            }
+        }
+        _ => (0, 0),
+    }
 }
 
 /// Runs full offline + market-priced crafting analysis on any parsed PoE 2 item.
@@ -53,6 +72,16 @@ pub fn analyze_item_crafting(
             false,
             Some("Mirrored items cannot be modified.".to_string()),
         )
+    } else if item.flags.unidentified {
+        (
+            false,
+            Some("Unidentified items must be identified before crafting.".to_string()),
+        )
+    } else if item.flags.sanitised || item.flags.sanctified {
+        (
+            false,
+            Some("Sanctified / locked items cannot be modified with crafting currency.".to_string()),
+        )
     } else if matches!(
         item.rarity,
         ItemRarity::Unique | ItemRarity::Currency | ItemRarity::Gem | ItemRarity::Quest
@@ -64,28 +93,63 @@ pub fn analyze_item_crafting(
                 item.rarity
             )),
         )
+    } else if class == ItemPoolClass::Unknown {
+        (
+            false,
+            Some(format!(
+                "Item class '{}' is not supported by the affix crafting pool yet (e.g., Flasks/Charms are Magic-only).",
+                item.item_class
+            )),
+        )
     } else {
         (true, None)
     };
 
-    let max_prefixes = item.max_prefixes.unwrap_or(match item.rarity {
-        ItemRarity::Magic => 1,
-        _ => 3,
-    });
-    let max_suffixes = item.max_suffixes.unwrap_or(match item.rarity {
-        ItemRarity::Magic => 1,
-        _ => 3,
-    });
+    let (cap_p, cap_s) = max_affixes_for_item(class, &item.rarity);
+    let max_prefixes = item.max_prefixes.unwrap_or(cap_p);
+    let max_suffixes = item.max_suffixes.unwrap_or(cap_s);
+
+    let pool = build_mod_pool_for_item(item);
+    let (inferred_p, inferred_s) = if item.prefix_count.is_none() || item.suffix_count.is_none() {
+        let mut pc = 0u8;
+        let mut sc = 0u8;
+        for m in &item.modifiers {
+            match m.kind {
+                ModifierKind::Prefix => pc = pc.saturating_add(1),
+                ModifierKind::Suffix => sc = sc.saturating_add(1),
+                ModifierKind::Desecrated => {
+                    if m.tags.iter().any(|t| t == "suffix") {
+                        sc = sc.saturating_add(1);
+                    } else {
+                        pc = pc.saturating_add(1);
+                    }
+                }
+                ModifierKind::Explicit | ModifierKind::Fractured => {
+                    if let Some(g) = match_modifier_to_group(m, &pool) {
+                        match g.side {
+                            ModSide::Prefix => pc = pc.saturating_add(1),
+                            ModSide::Suffix => sc = sc.saturating_add(1),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (pc, sc)
+    } else {
+        (
+            item.prefix_count.unwrap_or(0),
+            item.suffix_count.unwrap_or(0),
+        )
+    };
     let open_prefixes = item.open_prefixes.unwrap_or(match item.rarity {
         ItemRarity::Normal => max_prefixes,
-        _ => max_prefixes.saturating_sub(item.prefix_count.unwrap_or(0)),
+        _ => max_prefixes.saturating_sub(inferred_p),
     });
     let open_suffixes = item.open_suffixes.unwrap_or(match item.rarity {
         ItemRarity::Normal => max_suffixes,
-        _ => max_suffixes.saturating_sub(item.suffix_count.unwrap_or(0)),
+        _ => max_suffixes.saturating_sub(inferred_s),
     });
-
-    let pool = build_mod_pool_for_item(item);
     let occupied = occupied_group_ids(item, &pool);
     let (open_prefix_w, open_suffix_w) = open_pool_weights(&pool, &occupied, ilvl);
     let existing_mods = assess_existing_mods(item, &pool);
@@ -190,7 +254,7 @@ pub fn analyze_item_crafting(
         .collect();
 
     // Sort mod pool by desirability descending, then side
-    mod_pool.sort_by(|a, b| b.desirability_score.cmp(&a.desirability_score));
+    mod_pool.sort_by_key(|a| std::cmp::Reverse(a.desirability_score));
 
     let economy_source = if !economy.unit_prices_exalted.is_empty() {
         format!("poe2scout ({})", economy.league)
@@ -220,7 +284,7 @@ pub fn analyze_item_crafting(
         existing_mods,
         recommendations,
         mod_pool,
-        craft_potential: analyze_craft_potential(item),
+        craft_potential: analyze_craft_potential_with_economy(item, Some(rates), Some(economy)),
         ilvl_report,
         polish_report,
         build_focus: focus_clean,
@@ -804,5 +868,111 @@ Adds 1 to 8 Lightning Damage
         assert!(pool.iter().any(|g| g.id == "inc_phys_dmg"));
         assert!(!pool.iter().any(|g| g.id.contains("resistance")));
         assert!(!pool.iter().any(|g| g.id == "flat_life"));
+    }
+
+    #[test]
+    fn whittling_tie_reports_fractional_probability_and_medium_risk() {
+        let raw = r#"Item Class: Boots
+Rarity: Rare
+Tied Step
+Expert Greaves
+--------
+Armour: 240
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Hale" (Tier: 7) }
++14 to maximum Life
+{ Suffix Modifier "of the Whelp" (Tier: 8) }
++8% to Fire Resistance
+{ Suffix Modifier "of the Glacier" (Tier: 1) }
++43% to Cold Resistance"#;
+        let boots = parse_poe2_item(raw).expect("valid boots");
+        let life_id = boots.modifiers[0].id.clone();
+        let econ = EconomySnapshot::default();
+        let rates = CurrencyRates::default();
+
+        let plan = plan_crafting_routes(
+            &boots,
+            CraftRouteMode::Remove,
+            None,
+            None,
+            Some(&life_id),
+            &econ,
+            &rates,
+        )
+        .expect("removal plan should succeed");
+
+        let whittle = plan
+            .routes
+            .iter()
+            .find(|r| r.id == "remove_whittling")
+            .expect("should propose Omen of Whittling");
+        assert!(whittle.success_chance_pct < 100.0);
+        assert_eq!(whittle.risk_level, models::RiskLevel::Medium);
+        assert!(plan.warnings.iter().any(|w| w.to_ascii_lowercase().contains("tie")));
+    }
+
+    #[test]
+    fn six_mod_rare_desecration_offers_necromancy_omen_and_medium_risk() {
+        let raw = r#"Item Class: Body Armours
+Rarity: Rare
+Full Shroud
+Expert Robe
+--------
+Energy Shield: 340
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Resplendent" (Tier: 1) }
++112 to maximum Energy Shield
+{ Prefix Modifier "Unfaltering" (Tier: 1) }
+105% increased Energy Shield
+{ Prefix Modifier "Prime" (Tier: 1) }
++165 to maximum Life
+{ Suffix Modifier "of the Glacier" (Tier: 1) }
++43% to Cold Resistance
+{ Suffix Modifier "of the Volcano" (Tier: 1) }
++42% to Fire Resistance
+{ Suffix Modifier "of the Tempest" (Tier: 1) }
++43% to Lightning Resistance"#;
+        let chest = parse_poe2_item(raw).expect("valid 6/6 chest");
+        let econ = EconomySnapshot::default();
+        let rates = CurrencyRates::default();
+
+        let plan = plan_crafting_routes(
+            &chest,
+            CraftRouteMode::Add,
+            Some("desecrated_life_as_es"),
+            None,
+            None,
+            &econ,
+            &rates,
+        )
+        .expect("desecration plan on 6/6 rare");
+
+        assert!(plan.routes.iter().any(|r| r.id == "desecrate_omen_necro"));
+        let bone = plan
+            .routes
+            .iter()
+            .find(|r| r.id == "desecrate_bone")
+            .expect("desecrate_bone route");
+        assert_eq!(bone.risk_level, models::RiskLevel::Medium);
+    }
+
+    #[test]
+    fn rare_jewel_uses_2p_2s_affix_capacity() {
+        assert_eq!(
+            max_affixes_for_item(ItemPoolClass::Jewel, &ItemRarity::Rare),
+            (2, 2)
+        );
+        assert_eq!(
+            max_affixes_for_item(ItemPoolClass::Jewel, &ItemRarity::Magic),
+            (1, 1)
+        );
+        assert_eq!(
+            max_affixes_for_item(ItemPoolClass::BodyArmour, &ItemRarity::Rare),
+            (3, 3)
+        );
     }
 }

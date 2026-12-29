@@ -128,11 +128,17 @@ export function MonteCarloView({
                 onChange={(e) => updateTarget(idx, { modGroupId: e.target.value })}
                 className="min-w-[180px] flex-1 rounded-md border border-stone-700 bg-stone-900 px-2 py-1 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
               >
-                {eligibleMods.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    [{m.side === "prefix" ? "P" : "S"}] {m.label}
-                  </option>
-                ))}
+                {eligibleMods.map((m) => {
+                  const usedElsewhere = targets.some(
+                    (other, oIdx) => oIdx !== idx && other.modGroupId === m.id
+                  );
+                  return (
+                    <option key={m.id} value={m.id} disabled={usedElsewhere}>
+                      [{m.side === "prefix" ? "P" : "S"}] {m.label}
+                      {usedElsewhere ? " (selected)" : ""}
+                    </option>
+                  );
+                })}
               </select>
 
               <select

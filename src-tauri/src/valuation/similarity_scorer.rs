@@ -240,6 +240,24 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
         }
 
         // 5. Equipment totals (DPS, Armour, Evasion, Energy Shield, Spirit)
+        // Avoid double-scoring local defence/spirit totals when target_mods already covers them.
+        let ar_in_mods = profile.target_mods.iter().any(|m| {
+            let n = m.normalized_text.to_ascii_lowercase();
+            n.contains("to armour") || n.contains("increased armour")
+        });
+        let ev_in_mods = profile.target_mods.iter().any(|m| {
+            let n = m.normalized_text.to_ascii_lowercase();
+            n.contains("to evasion") || n.contains("increased evasion")
+        });
+        let es_in_mods = profile.target_mods.iter().any(|m| {
+            let n = m.normalized_text.to_ascii_lowercase();
+            n.contains("to maximum energy shield") || n.contains("increased energy shield")
+        });
+        let sp_in_mods = profile
+            .target_mods
+            .iter()
+            .any(|m| m.normalized_text.to_ascii_lowercase().contains("to spirit"));
+
         if let Some(p_dps) = profile.total_dps.filter(|&v| v >= 80.0) {
             let w = 2.5;
             total_weight += w;
@@ -251,38 +269,46 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
                 }
             }
         }
-        if let Some(p_ar) = profile.armour.filter(|&v| v >= 100) {
-            let w = 1.8;
-            total_weight += w;
-            if let Some(l_ar) = listing.armour {
-                let ratio = (l_ar as f64 / p_ar as f64).clamp(0.0, 1.0);
-                earned_weight += w * ratio;
+        if !ar_in_mods {
+            if let Some(p_ar) = profile.armour.filter(|&v| v >= 100) {
+                let w = 1.8;
+                total_weight += w;
+                if let Some(l_ar) = listing.armour {
+                    let ratio = (l_ar as f64 / p_ar as f64).clamp(0.0, 1.0);
+                    earned_weight += w * ratio;
+                }
             }
         }
-        if let Some(p_ev) = profile.evasion.filter(|&v| v >= 100) {
-            let w = 1.8;
-            total_weight += w;
-            if let Some(l_ev) = listing.evasion {
-                let ratio = (l_ev as f64 / p_ev as f64).clamp(0.0, 1.0);
-                earned_weight += w * ratio;
+        if !ev_in_mods {
+            if let Some(p_ev) = profile.evasion.filter(|&v| v >= 100) {
+                let w = 1.8;
+                total_weight += w;
+                if let Some(l_ev) = listing.evasion {
+                    let ratio = (l_ev as f64 / p_ev as f64).clamp(0.0, 1.0);
+                    earned_weight += w * ratio;
+                }
             }
         }
-        if let Some(p_es) = profile.energy_shield.filter(|&v| v >= 60) {
-            let w = 1.8;
-            total_weight += w;
-            if let Some(l_es) = listing.energy_shield {
-                let ratio = (l_es as f64 / p_es as f64).clamp(0.0, 1.0);
-                earned_weight += w * ratio;
+        if !es_in_mods {
+            if let Some(p_es) = profile.energy_shield.filter(|&v| v >= 60) {
+                let w = 1.8;
+                total_weight += w;
+                if let Some(l_es) = listing.energy_shield {
+                    let ratio = (l_es as f64 / p_es as f64).clamp(0.0, 1.0);
+                    earned_weight += w * ratio;
+                }
             }
         }
-        if let Some(p_sp) = profile.spirit.filter(|&v| v >= 30) {
-            let w = 2.0;
-            total_weight += w;
-            if let Some(l_sp) = listing.spirit {
-                let ratio = (l_sp as f64 / p_sp as f64).clamp(0.0, 1.0);
-                earned_weight += w * ratio;
-                if ratio >= 0.85 {
-                    matched_traits.push(format!("{} Spirit", l_sp));
+        if !sp_in_mods {
+            if let Some(p_sp) = profile.spirit.filter(|&v| v >= 30) {
+                let w = 2.0;
+                total_weight += w;
+                if let Some(l_sp) = listing.spirit {
+                    let ratio = (l_sp as f64 / p_sp as f64).clamp(0.0, 1.0);
+                    earned_weight += w * ratio;
+                    if ratio >= 0.85 {
+                        matched_traits.push(format!("{} Spirit", l_sp));
+                    }
                 }
             }
         }

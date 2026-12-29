@@ -1,3 +1,4 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { Search, Sparkles } from "lucide-react";
 import { api } from "../../core/bridge/tauriBridge";
 import { SAMPLE_ITEMS } from "../../data/sampleItems";
@@ -5,6 +6,14 @@ import { ItemHeader } from "./components/ItemHeader";
 import { QuickVerdictBanner } from "./components/QuickVerdictBanner";
 import { ModifierRow } from "./components/ModifierRow";
 import { TradeResults } from "./components/TradeResults";
+import {
+  WaystoneSafetyCard,
+  type WaystoneSafetyReport,
+} from "./components/WaystoneSafetyCard";
+import {
+  BuildCompareCard,
+  type BuildUpgradeReport,
+} from "../build-guide/components/BuildCompareCard";
 import { BasePotentialCard } from "../crafting/components/BasePotentialCard";
 import { CorruptionPotentialCard } from "../crafting/components/CorruptionPotentialCard";
 import { CraftPotentialCard } from "../crafting/components/CraftPotentialCard";
@@ -20,7 +29,6 @@ import type {
   TradeSearchResponse,
   TradeStatusOption,
 } from "../../core/types";
-import type { Dispatch, SetStateAction } from "react";
 
 interface Props {
   item: ParsedItem | null;
@@ -89,6 +97,37 @@ export function PriceCheckTab({
   onInspectCorruptedJackpots,
   onComparePolishRoi,
 }: Props) {
+  const [waystoneReport, setWaystoneReport] = useState<WaystoneSafetyReport | null>(null);
+  const [buildReport, setBuildReport] = useState<BuildUpgradeReport | null>(null);
+
+  useEffect(() => {
+    if (!item) {
+      setWaystoneReport(null);
+      setBuildReport(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .evaluateWaystoneSafety(item)
+      .then((res) => {
+        if (!cancelled) setWaystoneReport(res);
+      })
+      .catch(() => {
+        if (!cancelled) setWaystoneReport(null);
+      });
+    api
+      .compareItemWithActiveBuild(item)
+      .then((res) => {
+        if (!cancelled) setBuildReport(res);
+      })
+      .catch(() => {
+        if (!cancelled) setBuildReport(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item]);
+
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       {!item ? (
@@ -133,7 +172,13 @@ export function PriceCheckTab({
                 </span>
               )}
             </div>
-            <ItemHeader item={item} icon={tradeResult?.listings[0]?.icon ?? null} />
+            <ItemHeader
+              item={item}
+              icon={
+                tradeResult?.listings.find((l) => l.baseType === item.baseType)?.icon ??
+                null
+              }
+            />
 
             <QuickVerdictBanner
               item={item}
@@ -148,6 +193,10 @@ export function PriceCheckTab({
               onApplyCraftPreset={onApplyCraftPreset}
               onComparePolishRoi={onComparePolishRoi}
             />
+
+            {waystoneReport && <WaystoneSafetyCard report={waystoneReport} />}
+
+            {buildReport && <BuildCompareCard report={buildReport} />}
 
             {item.valuation?.basePotential && (
               <BasePotentialCard report={item.valuation.basePotential} />
@@ -509,7 +558,12 @@ export function PriceCheckTab({
                   <button
                     type="button"
                     onClick={onAutoPrice}
-                    disabled={searching || rateLimit?.status === "circuit_open"}
+                    disabled={
+                      searching ||
+                      checkingPolishRoi ||
+                      rateLimit?.status === "circuit_open" ||
+                      Boolean(rateLimit && rateLimit.waitSeconds > 0)
+                    }
                     className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-bold text-stone-950 hover:bg-amber-400 disabled:opacity-50 transition-colors cursor-pointer"
                     title="Searches top 3 priority filters + equipment stats and scores all 4–6 modifiers locally"
                   >
@@ -526,7 +580,12 @@ export function PriceCheckTab({
                   <button
                     type="button"
                     onClick={onSearchTrade}
-                    disabled={searching || rateLimit?.status === "circuit_open"}
+                    disabled={
+                      searching ||
+                      checkingPolishRoi ||
+                      rateLimit?.status === "circuit_open" ||
+                      Boolean(rateLimit && rateLimit.waitSeconds > 0)
+                    }
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-2.5 text-xs font-medium text-stone-200 hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-50 transition-colors cursor-pointer"
                     title="Search using only the checkboxes and toggles you selected manually"
                   >

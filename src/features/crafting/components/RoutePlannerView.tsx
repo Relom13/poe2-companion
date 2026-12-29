@@ -152,7 +152,7 @@ export function RoutePlannerView({
                 key={opt.label}
                 onClick={() => onChangeMinTier(opt.val)}
                 className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  plan.minTierFilter === opt.val
+                  (plan.minTierFilter ?? undefined) === opt.val
                     ? "border-amber-500/50 bg-amber-500/20 text-amber-200"
                     : "border-stone-800 bg-stone-950 text-stone-400 hover:text-stone-200"
                 }`}
@@ -191,6 +191,7 @@ export function RoutePlannerView({
           estimatedCraftCostExalted={sortedRoutes[0].expectedCostExalted}
           estimatedCraftCostLabel={sortedRoutes[0].expectedCostLabel}
           targetGroupIds={[plan.targetGroupId]}
+          minTier={plan.minTierFilter}
           craftContextLabel={sortedRoutes[0].name}
           isOneShot={!sortedRoutes[0].repeatable}
           expectedAttempts={sortedRoutes[0].expectedAttempts}

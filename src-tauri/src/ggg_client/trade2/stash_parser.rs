@@ -1,4 +1,4 @@
-use super::listing_parser::{mod_array, parse_uint_from_str};
+use super::listing_parser::{mod_array, parse_int_from_str, parse_uint_from_str};
 use crate::ggg_client::stat_matcher::StatDictionary;
 use crate::parser::{
     normalize_mod_text, DefenceStats, ItemFlags, ItemRarity, ItemRequirements, ModifierKind,
@@ -37,6 +37,7 @@ fn infer_item_class_from_json(item: &serde_json::Value, rarity: &ItemRarity) -> 
                 "gloves" => "Gloves".to_string(),
                 "boots" => "Boots".to_string(),
                 "shield" => "Shields".to_string(),
+                "buckler" => "Bucklers".to_string(),
                 "focus" => "Foci".to_string(),
                 "quiver" => "Quivers".to_string(),
                 "ring" => "Rings".to_string(),
@@ -44,12 +45,19 @@ fn infer_item_class_from_json(item: &serde_json::Value, rarity: &ItemRarity) -> 
                 "belt" => "Belts".to_string(),
                 "bow" => "Bows".to_string(),
                 "crossbow" => "Crossbows".to_string(),
-                "quarterstaff" => "Quarterstaves".to_string(),
+                "quarterstaff" | "warstaff" => "Quarterstaves".to_string(),
                 "wand" => "Wands".to_string(),
                 "staff" => "Staves".to_string(),
                 "sceptre" => "Sceptres".to_string(),
                 "onemace" => "One Hand Maces".to_string(),
                 "twomace" => "Two Hand Maces".to_string(),
+                "onesword" => "One Hand Swords".to_string(),
+                "twosword" => "Two Hand Swords".to_string(),
+                "oneaxe" => "One Hand Axes".to_string(),
+                "twoaxe" => "Two Hand Axes".to_string(),
+                "flail" => "Flails".to_string(),
+                "claw" => "Claws".to_string(),
+                "dagger" => "Daggers".to_string(),
                 "spear" => "Spears".to_string(),
                 "tablet" | "tablets" => "Tablets".to_string(),
                 "waystone" | "waystones" => "Waystones".to_string(),
@@ -185,7 +193,7 @@ pub(crate) fn parse_raw_stash_entry(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             match pname {
-                "Quality" => quality = parse_uint_from_str(first_val).map(|v| v as i32),
+                "Quality" => quality = parse_int_from_str(first_val),
                 "Armour" => defences.armour = parse_uint_from_str(first_val),
                 "Evasion Rating" => defences.evasion = parse_uint_from_str(first_val),
                 "Energy Shield" => defences.energy_shield = parse_uint_from_str(first_val),
@@ -196,19 +204,21 @@ pub(crate) fn parse_raw_stash_entry(
     }
 
     let ext = item.get("extended");
-    let mut weapon = WeaponStats::default();
-    weapon.total_dps = ext
-        .and_then(|e| e.get("dps"))
-        .and_then(|v| v.as_f64())
-        .filter(|v| *v > 0.0);
-    weapon.physical_dps = ext
-        .and_then(|e| e.get("pdps"))
-        .and_then(|v| v.as_f64())
-        .filter(|v| *v > 0.0);
-    weapon.elemental_dps = ext
-        .and_then(|e| e.get("edps"))
-        .and_then(|v| v.as_f64())
-        .filter(|v| *v > 0.0);
+    let weapon = WeaponStats {
+        total_dps: ext
+            .and_then(|e| e.get("dps"))
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v > 0.0),
+        physical_dps: ext
+            .and_then(|e| e.get("pdps"))
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v > 0.0),
+        elemental_dps: ext
+            .and_then(|e| e.get("edps"))
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v > 0.0),
+        ..Default::default()
+    };
     if defences.armour.is_none() {
         defences.armour = ext
             .and_then(|e| e.get("ar"))
@@ -326,13 +336,31 @@ pub(crate) fn parse_raw_stash_entry(
                 3
             };
             let max_s: u8 = max_p;
+            let mut seen_p: std::collections::HashSet<(Option<&str>, Option<u32>)> =
+                std::collections::HashSet::new();
+            let mut seen_s: std::collections::HashSet<(Option<&str>, Option<u32>)> =
+                std::collections::HashSet::new();
             let p_c = modifiers
                 .iter()
                 .filter(|m| m.kind == ModifierKind::Prefix)
+                .filter(|m| {
+                    if m.mod_name.is_some() || m.tier.is_some() {
+                        seen_p.insert((m.mod_name.as_deref(), m.tier))
+                    } else {
+                        true
+                    }
+                })
                 .count() as u8;
             let s_c = modifiers
                 .iter()
                 .filter(|m| m.kind == ModifierKind::Suffix)
+                .filter(|m| {
+                    if m.mod_name.is_some() || m.tier.is_some() {
+                        seen_s.insert((m.mod_name.as_deref(), m.tier))
+                    } else {
+                        true
+                    }
+                })
                 .count() as u8;
             (
                 Some(p_c.min(max_p)),
@@ -382,6 +410,14 @@ pub(crate) fn parse_raw_stash_entry(
                 .unwrap_or(false),
             fractured,
             sanitised: false,
+            sanctified: item
+                .get("sanctified")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            split: item
+                .get("split")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         },
         modifiers,
         prefix_count,

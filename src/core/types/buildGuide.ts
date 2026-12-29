@@ -123,6 +123,20 @@ export interface CampaignMilestone {
   optional: boolean;
 }
 
+export interface TradeWhisperEvent {
+  id: string;
+  receivedAt: string;
+  buyer: string;
+  itemName: string;
+  priceAmount: string;
+  priceCurrency: string;
+  league: string;
+  stashTab: string;
+  left: number;
+  top: number;
+  isQuadHint: boolean;
+}
+
 export interface ZoneTrackerState {
   watching: boolean;
   logPath: string | null;
@@ -134,4 +148,49 @@ export interface ZoneTrackerState {
   matchingMilestones: CampaignMilestone[];
   lastEventAt: string | null;
   error: string | null;
+  recentWhispers?: TradeWhisperEvent[];
+}
+
+export type PassiveNodeKind =
+  | "normal"
+  | "notable"
+  | "keystone"
+  | "socket"
+  | "classStart"
+  | "ascendancy"
+  | "ascendancyNotable"
+  | "ascendancyStart";
+
+export interface PassiveTreeNode {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  kind: PassiveNodeKind;
+  stats?: string[];
+  ascendancyName?: string;
+  classStartIndex?: number;
+  groupId?: number;
+  orbit?: number;
+  orbitIndex?: number;
+  isOnlyImage?: boolean;
+}
+
+export interface PassiveTreeClassInfo {
+  id: number;
+  name: string;
+  ascendancies: string[];
+}
+
+export interface PassiveTreeDataset {
+  version: string;
+  source: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  nodeCount: number;
+  nodes: PassiveTreeNode[];
+  edges: [number, number][];
+  classes: PassiveTreeClassInfo[];
 }

@@ -55,7 +55,7 @@ export function StashGridView({
           </div>
         </div>
         <div
-          className="relative aspect-square w-full max-w-[540px] mx-auto rounded-lg border border-stone-800 bg-[#0d0c0b]"
+          className="relative aspect-square w-full max-w-[540px] mx-auto rounded-none border border-outline-variant bg-surface-container-lowest"
           style={{
             backgroundImage:
               "linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px)",

@@ -52,6 +52,23 @@ fn is_caster_weapon(item_class: &str) -> bool {
     cls.contains("wand") || cls.contains("staff") || cls.contains("staves") || cls.contains("sceptre")
 }
 
+fn is_caster_weapon_or_focus(item_class: &str) -> bool {
+    let cls = item_class.to_ascii_lowercase();
+    is_caster_weapon(item_class) || cls.contains("focus") || cls.contains("foci")
+}
+
+fn is_quiver(item_class: &str) -> bool {
+    item_class.to_ascii_lowercase().contains("quiver")
+}
+
+fn is_jewellery_or_gloves_or_quiver(item_class: &str) -> bool {
+    let cls = item_class.to_ascii_lowercase();
+    cls.contains("ring")
+        || cls.contains("amulet")
+        || cls.contains("glove")
+        || cls.contains("quiver")
+}
+
 fn is_armour_or_offhand(item_class: &str) -> bool {
     let cls = item_class.to_ascii_lowercase();
     cls.contains("body armour")
@@ -78,15 +95,27 @@ pub fn infer_affix_slot(normalized_text: &str, item_class: &str) -> Option<Modif
         return None;
     }
 
-    // Boots movement speed is always a Prefix in PoE 2.
-    if n.contains("increased movement speed") && is_boots(item_class) {
+    // Boots movement speed and reduced slowing potency are Prefixes in PoE 2.
+    if is_boots(item_class)
+        && (n.contains("increased movement speed") || n.contains("reduced slowing potency"))
+    {
         return Some(ModifierKind::Prefix);
     }
 
-    // Clear Suffixes
+    // Quiver projectile speed is a Prefix in PoE 2.
+    if is_quiver(item_class) && n.contains("increased projectile speed") {
+        return Some(ModifierKind::Prefix);
+    }
+
+    // +Level of ... Skills is a Prefix on caster weapons and foci, Suffix elsewhere.
     if n.contains("to level of all") || n.contains("to level of ") {
+        if is_caster_weapon_or_focus(item_class) {
+            return Some(ModifierKind::Prefix);
+        }
         return Some(ModifierKind::Suffix);
     }
+
+    // Clear Suffixes
     if n.contains("to fire resistance")
         || n.contains("to cold resistance")
         || n.contains("to lightning resistance")
@@ -342,7 +371,11 @@ pub fn infer_affix_tier(
         });
     }
 
-    // Attributes
+    // Attributes (detect dual-attribute rolls before single-attribute rolls)
+    let has_str = n.contains("strength");
+    let has_dex = n.contains("dexterity");
+    let has_int = n.contains("intelligence");
+    let attr_count = usize::from(has_str) + usize::from(has_dex) + usize::from(has_int);
     if n.contains("to all attributes") {
         return Some(if val >= 14.0 {
             1
@@ -350,6 +383,19 @@ pub fn infer_affix_tier(
             2
         } else if val >= 8.0 {
             3
+        } else {
+            4
+        });
+    }
+    if attr_count >= 2 {
+        return Some(if val >= 16.0 {
+            1
+        } else if val >= 13.0 {
+            2
+        } else if val >= 10.0 {
+            3
+        } else if val < 6.0 {
+            6
         } else {
             4
         });
@@ -485,13 +531,77 @@ pub fn infer_affix_tier(
 
     // Flat Attack Damage / Local Weapon Flat Damage
     if n.contains("adds # to #") && n.contains("damage") {
-        return Some(if val >= 26.0 {
+        let is_lightning = n.contains("lightning damage");
+        if is_jewellery_or_gloves_or_quiver(item_class) {
+            return Some(if is_lightning {
+                if val >= 18.0 {
+                    1
+                } else if val >= 13.0 {
+                    2
+                } else if val >= 8.0 {
+                    3
+                } else if val < 4.0 {
+                    6
+                } else {
+                    4
+                }
+            } else if val >= 11.0 {
+                1
+            } else if val >= 8.0 {
+                2
+            } else if val >= 5.0 {
+                3
+            } else if val < 3.0 {
+                6
+            } else {
+                4
+            });
+        }
+        if is_two_hand_weapon(item_class) {
+            return Some(if is_lightning {
+                if val >= 90.0 {
+                    1
+                } else if val >= 65.0 {
+                    2
+                } else if val >= 42.0 {
+                    3
+                } else if val < 16.0 {
+                    6
+                } else {
+                    4
+                }
+            } else if val >= 55.0 {
+                1
+            } else if val >= 38.0 {
+                2
+            } else if val >= 24.0 {
+                3
+            } else if val < 10.0 {
+                6
+            } else {
+                4
+            });
+        }
+        // 1H Weapons
+        return Some(if is_lightning {
+            if val >= 52.0 {
+                1
+            } else if val >= 36.0 {
+                2
+            } else if val >= 22.0 {
+                3
+            } else if val < 10.0 {
+                6
+            } else {
+                4
+            }
+        } else if val >= 32.0 {
             1
-        } else if val >= 18.0 {
+        } else if val >= 22.0 {
             2
-        } else if val >= 12.0 {
+        } else if val >= 14.0 {
             3
-        } else if val < 5.0 {
+        } else if val < 6.0 {
             6
         } else {
             4

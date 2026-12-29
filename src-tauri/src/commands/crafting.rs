@@ -7,7 +7,8 @@ use crate::crafting::{
     plan_crafting_routes as run_plan_crafting_routes,
     run_monte_carlo_craft as exec_monte_carlo_craft,
     simulate_craft_step as run_simulate_craft_step, CraftRouteMode, CraftSimAction,
-    CraftSimResponse, CraftingAnalysis, CraftingRoutePlan, MonteCarloRequest, MonteCarloResult,
+    CraftSimResponse, CraftingAnalysis, CraftingRoutePlan, ModPoolStatus, MonteCarloRequest,
+    MonteCarloResult,
 };
 use crate::ggg_client::trade2::TradeStatFilterInput;
 use crate::ggg_client::{TradeSearchRequest, TradeSearchResponse};
@@ -94,7 +95,28 @@ pub async fn run_monte_carlo_craft(
 ) -> Result<MonteCarloResult, String> {
     let economy = state.trade_client.get_economy_snapshot(&league).await;
     let rates = state.trade_client.get_currency_rates().await;
-    exec_monte_carlo_craft(&item, &request, &economy, &rates)
+    tokio::task::spawn_blocking(move || exec_monte_carlo_craft(&item, &request, &economy, &rates))
+        .await
+        .map_err(|e| format!("Monte Carlo task failed: {e}"))?
+}
+
+fn parse_lower_bound_from_roll_range(roll_range: &str) -> Option<f64> {
+    // Handles formats like "35%", "100-119", "41-45%", "+32-38%", "34-47 to 68-86"
+    let mut buf = String::new();
+    let mut started = false;
+    for ch in roll_range.chars() {
+        if ch.is_ascii_digit() || (ch == '.' && started) {
+            started = true;
+            buf.push(ch);
+        } else if started {
+            break;
+        }
+    }
+    if buf.is_empty() {
+        None
+    } else {
+        buf.parse::<f64>().ok()
+    }
 }
 
 /// Explicit 1-click "Craft vs. Buy" live Trade2 market check for an item with target mod(s) added.
@@ -103,6 +125,7 @@ pub async fn check_finished_craft_market(
     item: ParsedItem,
     league: String,
     target_group_ids: Vec<String>,
+    min_tier: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<TradeSearchResponse, String> {
     let dict = state.trade_client.stat_dictionary().await;
@@ -117,7 +140,7 @@ pub async fn check_finished_craft_market(
     let mut filters: Vec<TradeStatFilterInput> = Vec::new();
     let mut used_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    // 1. Add matched Trade2 stat IDs for the target crafting mod(s)
+    // 1. Add matched Trade2 stat IDs for the target crafting mod(s), with tier lower-bound if requested
     for gid in &target_group_ids {
         if let Some(g) = pool.iter().find(|m| m.id == *gid) {
             let kind = if g.is_desecrated {
@@ -127,9 +150,16 @@ pub async fn check_finished_craft_market(
             };
             if let Some(entry) = dict.lookup_for_item(&kind, &g.stat_template, &item.item_class) {
                 if used_ids.insert(entry.id.clone()) {
+                    let min_val = min_tier.and_then(|mt| {
+                        g.tiers
+                            .iter()
+                            .filter(|t| t.tier <= mt)
+                            .max_by_key(|t| t.tier)
+                            .and_then(|t| parse_lower_bound_from_roll_range(&t.roll_range))
+                    });
                     filters.push(TradeStatFilterInput {
                         stat_id: entry.id.clone(),
-                        min: None,
+                        min: min_val,
                         max: None,
                     });
                 }
@@ -137,19 +167,31 @@ pub async fn check_finished_craft_market(
         }
     }
 
-    // 2. Include up to 2 strongest existing matched mods on the item so comps are realistic
-    for m in &item.modifiers {
+    // 2. Include up to 2 strongest existing matched mods sorted by tier (best first) then priority
+    let mut ranked_existing: Vec<&crate::parser::ParsedModifier> = item
+        .modifiers
+        .iter()
+        .filter(|m| {
+            !matches!(
+                m.kind,
+                ModifierKind::Implicit | ModifierKind::Enchant | ModifierKind::Rune
+            ) && !crate::valuation::archetypes::is_dead_or_filler_mod(&m.normalized_text)
+                && m.trade_stat_id.is_some()
+        })
+        .collect();
+    ranked_existing.sort_by(|a, b| {
+        let ta = a.tier.unwrap_or(99);
+        let tb = b.tier.unwrap_or(99);
+        ta.cmp(&tb).then_with(|| {
+            let fa = i32::from(b.is_fractured);
+            let fb = i32::from(a.is_fractured);
+            fa.cmp(&fb)
+        })
+    });
+
+    for m in ranked_existing {
         if filters.len() >= 4 {
             break;
-        }
-        if matches!(
-            m.kind,
-            ModifierKind::Implicit | ModifierKind::Enchant | ModifierKind::Rune
-        ) {
-            continue;
-        }
-        if crate::valuation::archetypes::is_dead_or_filler_mod(&m.normalized_text) {
-            continue;
         }
         if let Some(ref sid) = m.trade_stat_id {
             if used_ids.insert(sid.clone()) {
@@ -181,6 +223,8 @@ pub async fn check_finished_craft_market(
         min_evasion: None,
         min_energy_shield: None,
         corrupted: Some(false),
+        identified: None,
+        exclude_seller_account: None,
         status_option: "securable".to_string(),
         min_price_divine: None,
         sort_price_desc: false,
@@ -208,4 +252,14 @@ pub async fn refresh_crafting_economy(
         items_loaded: snap.unit_prices_exalted.len(),
         updated_at: snap.updated_at,
     })
+}
+
+#[tauri::command]
+pub fn get_mod_pool_status() -> Result<ModPoolStatus, String> {
+    Ok(crate::crafting::get_mod_pool_status())
+}
+
+#[tauri::command]
+pub fn reload_mod_pool_override() -> Result<ModPoolStatus, String> {
+    Ok(crate::crafting::reload_mod_pool())
 }

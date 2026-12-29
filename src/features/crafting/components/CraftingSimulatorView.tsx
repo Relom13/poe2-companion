@@ -213,12 +213,20 @@ export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
                       ? "bg-emerald-500/20 text-emerald-300"
                       : m.kind === "prefix"
                       ? "bg-sky-500/15 text-sky-300"
-                      : "bg-violet-500/15 text-violet-300"
+                      : m.kind === "suffix"
+                      ? "bg-violet-500/15 text-violet-300"
+                      : "bg-stone-700/40 text-stone-300"
                   }`}
                 >
-                  {m.kind === "desecrated" ? "DES" : m.kind === "prefix" ? "P" : "S"}
+                  {m.kind === "prefix"
+                    ? "P"
+                    : m.kind === "suffix"
+                    ? "S"
+                    : m.kind === "desecrated"
+                    ? "DES"
+                    : "MOD"}
                 </span>
-                {m.tier !== undefined && (
+                {m.tier != null && (
                   <span className="rounded bg-stone-800 px-1 py-0.5 font-mono text-[9px] font-bold text-stone-300">
                     T{m.tier}
                   </span>
@@ -259,33 +267,38 @@ export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
               )}
             </div>
 
-            {/* Essence Picker */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <select
-                value={selectedEssenceTag}
-                onChange={(e) => setSelectedEssenceTag(e.target.value)}
-                className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-stone-200 focus:border-indigo-500 focus:outline-none"
-              >
-                {ESSENCE_TAGS.map((tag) => (
-                  <option key={tag} value={tag}>
-                    {isNormal ? `Essence of ${tag}` : `Greater Essence of ${tag}`}
-                  </option>
-                ))}
-              </select>
-              <SimButton
-                label={isNormal ? "Apply Essence" : "Apply Greater Essence"}
-                accent="indigo"
-                disabled={busy || !canCraft}
-                onClick={() =>
-                  runAction(
-                    isNormal ? "essence" : "greater_essence",
-                    isNormal
-                      ? `Essence of ${selectedEssenceTag}`
-                      : `Greater Essence of ${selectedEssenceTag}`
-                  )
-                }
-              />
-            </div>
+            {/* Essence Picker (PoE 2 0.3.0+: Essences & Greater Essences apply to Magic → Rare) */}
+            {isMagic && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <select
+                  value={selectedEssenceTag}
+                  onChange={(e) => setSelectedEssenceTag(e.target.value)}
+                  className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-stone-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  {ESSENCE_TAGS.map((tag) => (
+                    <option key={tag} value={tag}>
+                      Greater Essence of {tag}
+                    </option>
+                  ))}
+                </select>
+                <SimButton
+                  label="Apply Essence"
+                  accent="indigo"
+                  disabled={busy || !canCraft}
+                  onClick={() =>
+                    runAction("essence", `Essence of ${selectedEssenceTag}`)
+                  }
+                />
+                <SimButton
+                  label="Apply Greater Essence"
+                  accent="indigo"
+                  disabled={busy || !canCraft}
+                  onClick={() =>
+                    runAction("greater_essence", `Greater Essence of ${selectedEssenceTag}`)
+                  }
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -321,6 +334,34 @@ export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
                 <SimButton label="Annulment" accent="rose" disabled={busy || !canCraft} onClick={() => runAction("annul")} />
                 <SimButton label="Sinistral Annul" accent="rose" disabled={busy || !canCraft} onClick={() => runAction("omen_sinistral_annul")} />
                 <SimButton label="Dextral Annul" accent="rose" disabled={busy || !canCraft} onClick={() => runAction("omen_dextral_annul")} />
+                <SimButton
+                  label="Fracturing Orb (≥4 mods)"
+                  accent="amber"
+                  disabled={busy || !canCraft || simItem.modifiers.some((m) => m.isFractured)}
+                  onClick={() => runAction("fracturing_orb")}
+                />
+              </div>
+              {/* Perfect Essence (PoE 2 0.3.0+ Rare replacement) */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <select
+                  value={selectedEssenceTag}
+                  onChange={(e) => setSelectedEssenceTag(e.target.value)}
+                  className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-stone-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  {ESSENCE_TAGS.map((tag) => (
+                    <option key={tag} value={tag}>
+                      Perfect Essence of {tag}
+                    </option>
+                  ))}
+                </select>
+                <SimButton
+                  label="Apply Perfect Essence"
+                  accent="indigo"
+                  disabled={busy || !canCraft}
+                  onClick={() =>
+                    runAction("perfect_essence", `Perfect Essence of ${selectedEssenceTag}`)
+                  }
+                />
               </div>
             </div>
 

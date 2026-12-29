@@ -37,6 +37,12 @@ pub struct PriceEstimate {
     pub high_match_count: usize,
     #[serde(default)]
     pub avg_similarity_pct: Option<f64>,
+    #[serde(default)]
+    pub price_fix_suspects_count: usize,
+    #[serde(default)]
+    pub duplicate_seller_skipped_count: usize,
+    #[serde(default)]
+    pub fresh_snipes_count: usize,
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -138,12 +144,14 @@ pub fn estimate_market_price(
     // 2. Build seller-deduplicated price series so 1 account listing 5 fake 1-Exalt items counts ONCE.
     let mut seen_ref_sellers: HashSet<String> = HashSet::new();
     let mut dedup_all: Vec<(usize, f64)> = Vec::new();
+    let mut duplicate_seller_skipped_count: usize = 0;
     for &(idx, ex) in &all_ex {
         let seller_key = listings[idx].seller_account.trim().to_ascii_lowercase();
         if seller_key.is_empty() || seen_ref_sellers.insert(seller_key) {
             dedup_all.push((idx, ex));
         } else {
             listings[idx].outlier_tag = Some("duplicate_seller".to_string());
+            duplicate_seller_skipped_count += 1;
         }
     }
 
@@ -178,6 +186,8 @@ pub fn estimate_market_price(
     let mut clean_entries: Vec<(f64, bool, Option<f64>, Option<f64>)> = Vec::new();
     let mut clean_sims: Vec<f64> = Vec::new();
     let mut outliers_filtered: usize = 0;
+    let mut price_fix_suspects_count: usize = 0;
+    let mut fresh_snipes_count: usize = 0;
 
     for (pos, &(idx, ex)) in dedup_all.iter().enumerate() {
         let listing = &mut listings[idx];
@@ -200,12 +210,14 @@ pub fn estimate_market_price(
 
         if is_low_outlier && !listing.is_instant_buyout {
             listing.outlier_tag = Some("suspected_price_fix".to_string());
+            price_fix_suspects_count += 1;
             outliers_filtered += 1;
             continue;
         }
 
         if is_low_outlier && listing.is_instant_buyout && age_hrs.unwrap_or(1.0) < 0.35 {
             listing.outlier_tag = Some("fresh_snipe".to_string());
+            fresh_snipes_count += 1;
             outliers_filtered += 1;
             continue;
         }
@@ -247,20 +259,29 @@ pub fn estimate_market_price(
             .filter_map(|&(idx, _)| listings[idx].similarity_score)
             .collect();
         outliers_filtered = 0;
+        price_fix_suspects_count = 0;
+        fresh_snipes_count = 0;
     }
 
     clean_prices.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     clean_weighted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     clean_entries.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let has_similarity = !clean_sims.is_empty();
-    let stagnant_instant_ceiling: Option<f64> = clean_entries
+    let stagnant_matches: Vec<f64> = clean_entries
         .iter()
-        .find(|&&(_, is_instant, age, sim)| {
+        .filter(|&&(_, is_instant, age, sim)| {
             is_instant
                 && age.unwrap_or(0.0) >= 18.0
                 && (!has_similarity || sim.unwrap_or(100.0) >= 65.0)
         })
-        .map(|&(ex, _, _, _)| ex);
+        .map(|&(ex, _, _, _)| ex)
+        .collect();
+    // Require at least 2 stagnant >=18h Instant Buyout sellers so a single outlier never caps the price.
+    let stagnant_instant_ceiling: Option<f64> = if stagnant_matches.len() >= 2 {
+        stagnant_matches.first().copied()
+    } else {
+        None
+    };
     let p25 = if has_similarity {
         weighted_percentile(&clean_weighted, 0.25)
     } else {
@@ -424,6 +445,9 @@ pub fn estimate_market_price(
         divine_rate_used: rates.divine_to_exalted,
         high_match_count,
         avg_similarity_pct,
+        price_fix_suspects_count,
+        duplicate_seller_skipped_count,
+        fresh_snipes_count,
     })
 }
 

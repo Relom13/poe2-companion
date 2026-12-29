@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import type { AppConfig, CurrencyRates, DisplayMode } from "../../core/types";
 
@@ -18,6 +19,22 @@ export function SettingsTab({
   onRefreshRates,
   onSaveManualRates,
 }: Props) {
+  const [shortcutDraft, setShortcutDraft] = useState(config.overlayShortcut);
+  const [contactDraft, setContactDraft] = useState(config.contactInfo);
+  const [oauthClientIdDraft, setOauthClientIdDraft] = useState(config.oauthClientId ?? "");
+
+  useEffect(() => {
+    setShortcutDraft(config.overlayShortcut);
+  }, [config.overlayShortcut]);
+
+  useEffect(() => {
+    setContactDraft(config.contactInfo);
+  }, [config.contactInfo]);
+
+  useEffect(() => {
+    setOauthClientIdDraft(config.oauthClientId ?? "");
+  }, [config.oauthClientId]);
+
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <h2 className="text-base font-bold text-stone-100">Settings &amp; Safety</h2>
@@ -48,11 +65,14 @@ export function SettingsTab({
           </label>
           <input
             type="text"
-            defaultValue={config.overlayShortcut}
-            onBlur={(e) => {
-              const val = e.target.value.trim();
+            value={shortcutDraft}
+            onChange={(e) => setShortcutDraft(e.target.value)}
+            onBlur={() => {
+              const val = shortcutDraft.trim();
               if (val && val !== config.overlayShortcut) {
                 onConfigPatch({ overlayShortcut: val });
+              } else {
+                setShortcutDraft(config.overlayShortcut);
               }
             }}
             className="mt-1.5 w-48 rounded-lg border border-stone-700 bg-stone-950 px-3 py-1.5 font-mono text-stone-100 focus:border-amber-500 focus:outline-none"
@@ -94,21 +114,101 @@ export function SettingsTab({
           />
         </label>
 
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <div className="font-medium text-stone-300">Minimize to System Tray on Close</div>
+            <div className="text-[10px] text-stone-500">
+              Keeps the companion running in the tray in Dual or Overlay mode when closing the dashboard.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.minimizeToTray ?? true}
+            onChange={(e) =>
+              onConfigPatch({ minimizeToTray: e.target.checked })
+            }
+            className="h-4 w-4 accent-amber-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <div className="font-medium text-stone-300">
+              Pin Overlay (Stay Visible When Clicking Outside)
+            </div>
+            <div className="text-[10px] text-stone-500">
+              When disabled, clicking outside the overlay automatically hides it.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.overlayPinned ?? true}
+            onChange={(e) =>
+              onConfigPatch({ overlayPinned: e.target.checked })
+            }
+            className="h-4 w-4 accent-amber-500"
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <div className="font-medium text-stone-300">Auto-show Overlay on Trade Whisper</div>
+            <div className="text-[10px] text-stone-500">
+              Defaults to off so incoming whispers only appear when you open the Overlay.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.autoShowOverlayOnWhisper ?? false}
+            onChange={(e) =>
+              onConfigPatch({ autoShowOverlayOnWhisper: e.target.checked })
+            }
+            className="h-4 w-4 accent-amber-500"
+          />
+        </label>
+
         <div>
           <label className="block font-medium text-stone-300">
             API Contact (Honest User-Agent Header)
           </label>
           <input
             type="text"
-            defaultValue={config.contactInfo}
-            onBlur={(e) => {
-              const val = e.target.value.trim();
+            value={contactDraft}
+            onChange={(e) => setContactDraft(e.target.value)}
+            onBlur={() => {
+              const val = contactDraft.trim();
               if (val !== config.contactInfo) {
                 onConfigPatch({ contactInfo: val });
+              } else {
+                setContactDraft(config.contactInfo);
               }
             }}
             className="mt-1.5 w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-1.5 font-mono text-stone-200 focus:border-amber-500 focus:outline-none"
           />
+        </div>
+
+        <div>
+          <label className="block font-medium text-stone-300">
+            GGG OAuth 2.1 Client ID (Optional)
+          </label>
+          <input
+            type="text"
+            placeholder="Leave empty for public-only mode"
+            value={oauthClientIdDraft}
+            onChange={(e) => setOauthClientIdDraft(e.target.value)}
+            onBlur={() => {
+              const val = oauthClientIdDraft.trim();
+              if (val !== (config.oauthClientId ?? "")) {
+                onConfigPatch({ oauthClientId: val });
+              } else {
+                setOauthClientIdDraft(config.oauthClientId ?? "");
+              }
+            }}
+            className="mt-1.5 w-full rounded-lg border border-stone-700 bg-stone-950 px-3 py-1.5 font-mono text-stone-200 focus:border-amber-500 focus:outline-none"
+          />
+          <p className="mt-1 text-[10px] text-stone-500">
+            Only used for official GGG OAuth 2.1 PKCE. POESESSID is never used, and Public Stash works without it.
+          </p>
         </div>
 
         <div>
@@ -204,6 +304,9 @@ export function SettingsTab({
             Verified continuously by <code className="text-emerald-300">zero_ban_audit.rs</code>.
           </li>
         </ul>
+        <p className="mt-3 border-t border-emerald-500/20 pt-2 text-[10px] text-stone-400">
+          This product isn&apos;t affiliated with or endorsed by Grinding Gear Games in any way.
+        </p>
       </div>
     </div>
   );

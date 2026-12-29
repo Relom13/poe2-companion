@@ -14,16 +14,28 @@ fn re_adv_header() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"^\{\s*(Prefix|Suffix|Implicit|Enchant|Rune|Unique|Corrupted)?\s*(?:Modifier)?\s*(?:"([^"]*)")?\s*(?:\(Tier:\s*(\d+)\))?\s*(?:[—-]\s*([^}]*))?\s*\}$"#,
+            r#"^\{\s*(?:(?:Master\s+Crafted|Desecrated|Fractured|Corrupted|Soul\s+Core)\s+)?(Prefix|Suffix|Implicit|Enchant|Rune|Unique|Corrupted|Desecrated|Fractured|Crafted|Soul\s+Core)?\s*(?:Modifier)?\s*(?:"([^"]*)")?\s*(?:\(Tier:\s*(\d+)\))?\s*(?:[—–-]\s*([^}]*))?\s*\}$"#,
         )
         .expect("valid adv header regex")
     })
 }
 
+fn re_glossary_pipe() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\[([^\]|]+)\|([^\]]+)\]").expect("valid glossary pipe regex")
+    })
+}
+
+fn re_glossary_plain() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]").expect("valid glossary plain regex"))
+}
+
 fn re_number_with_opt_range() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"([+-]?\d+(?:\.\d+)?)(?:\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\))?")
+        Regex::new(r"([+-]?\d+(?:\.\d+)?)(?:\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\))?")
             .expect("valid number with optional range regex")
     })
 }
@@ -73,6 +85,22 @@ pub fn infer_item_class_from_base_type(base_type: &str) -> Option<&'static str> 
         Some("Delirium Distilled")
     } else if b.contains("soul core") {
         Some("Soul Cores")
+    } else if b.ends_with(" rune") || b.contains(" rune ") || b.starts_with("lesser ") && b.contains("rune") || b.starts_with("greater ") && b.contains("rune") {
+        Some("Runes")
+    } else if b.starts_with("omen of ") || b == "omen" {
+        Some("Omens")
+    } else if b.contains("essence of ") || b.ends_with(" essence") {
+        Some("Essences")
+    } else if b.starts_with("uncut ") && b.contains("gem") {
+        Some("Uncut Gems")
+    } else if b.contains("logbook") {
+        Some("Expedition Logbooks")
+    } else if b.contains("relic") {
+        Some("Relics")
+    } else if b.ends_with(" charm") || b == "charm" {
+        Some("Charms")
+    } else if b.ends_with(" flask") || b == "flask" {
+        Some("Flasks")
     } else if b.ends_with(" catalyst") {
         Some("Catalysts")
     } else if b == "belt" || b.ends_with(" belt") || b.ends_with(" sash") {
@@ -109,6 +137,16 @@ pub fn infer_item_class_from_base_type(base_type: &str) -> Option<&'static str> 
         Some("Claws")
     } else if b.ends_with(" dagger") {
         Some("Daggers")
+    } else if b.ends_with(" mace")
+        || b.ends_with(" hammer")
+        || b.ends_with(" maul")
+        || b.ends_with(" club")
+    {
+        Some("One Hand Maces")
+    } else if b.ends_with(" sword") || b.ends_with(" blade") {
+        Some("One Hand Swords")
+    } else if b.ends_with(" axe") || b.ends_with(" cleaver") || b.ends_with(" hatchet") {
+        Some("One Hand Axes")
     } else if b == "trap" || b.ends_with(" trap") {
         Some("Traps")
     } else if b.contains(" jewel") || b == "jewel" {
@@ -204,7 +242,10 @@ pub fn normalize_mod_text(raw_line: &str) -> (String, String, Vec<f64>, Option<f
             break;
         }
     }
-    let cleaned = s.trim().to_string();
+    // Strip PoE 2 inline glossary brackets BEFORE number extraction:
+    // `[Keyword|Display Text]` -> `Display Text`, then `[Keyword]` -> `Keyword`.
+    let degoss_1 = re_glossary_pipe().replace_all(s, "$2");
+    let cleaned = re_glossary_plain().replace_all(&degoss_1, "$1").trim().to_string();
 
     struct ParsedToken {
         val: f64,
@@ -216,6 +257,7 @@ pub fn normalize_mod_text(raw_line: &str) -> (String, String, Vec<f64>, Option<f
     let mut display_text = String::with_capacity(cleaned.len());
     let mut normalized = String::with_capacity(cleaned.len());
     let mut last_end = 0usize;
+    let cleaned_bytes = cleaned.as_bytes();
 
     for caps in re_number_with_opt_range().captures_iter(&cleaned) {
         let Some(full) = caps.get(0) else {
@@ -225,7 +267,19 @@ pub fn normalize_mod_text(raw_line: &str) -> (String, String, Vec<f64>, Option<f
         display_text.push_str(prefix);
         normalized.push_str(prefix);
 
-        let num_str = caps.get(1).map(|m| m.as_str()).unwrap_or("0");
+        let mut num_str = caps.get(1).map(|m| m.as_str()).unwrap_or("0");
+        // In hyphenated ranges like `15-25`, the regex matches `-25` as the second number.
+        // If immediately preceded by a digit or `)`, treat `-` as a literal separator.
+        if num_str.starts_with('-')
+            && full.start() > 0
+            && (cleaned_bytes[full.start() - 1].is_ascii_digit()
+                || cleaned_bytes[full.start() - 1] == b')')
+        {
+            display_text.push('-');
+            normalized.push('-');
+            num_str = &num_str[1..];
+        }
+
         let val = num_str.parse::<f64>().unwrap_or(0.0);
         let range = match (caps.get(2), caps.get(3)) {
             (Some(lo), Some(hi)) => lo
@@ -294,20 +348,11 @@ fn compute_roll_metrics(
         return (None, false);
     };
     let span = rmax - rmin;
+    let is_over = val > rmax + 1e-6 || val < rmin - 1e-6;
     if span.abs() > 1e-6 {
         let pct = (val - rmin) / span;
-        let is_over = if rmax >= 0.0 {
-            val > rmax + 1e-6
-        } else {
-            val < rmin - 1e-6
-        };
         (Some((pct * 1000.0).round() / 1000.0), is_over)
     } else {
-        let is_over = if rmax >= 0.0 {
-            val > rmax + 1e-6
-        } else {
-            val < rmin - 1e-6
-        };
         let pct = if is_over && rmax.abs() > 1e-6 {
             Some((val / rmax * 1000.0).round() / 1000.0)
         } else {
@@ -502,6 +547,8 @@ fn is_non_mod_section(section: &str) -> bool {
         || first.starts_with("Unidentified")
         || first.starts_with("Mirrored")
         || first.starts_with("Sanitised")
+        || first.starts_with("Sanctified")
+        || first.starts_with("Split")
         || lower.contains("can be used in a map device")
         || lower.contains("can be used in a personal map device")
         || lower.contains("place into an empty")
@@ -520,12 +567,12 @@ fn is_flavor_text_section(section: &str, rarity: &ItemRarity) -> bool {
             !l.starts_with('{')
                 && !l.contains('+')
                 && !l.contains('%')
-                && !l.ends_with("(enchant)")
-                && !l.ends_with("(implicit)")
-                && !l.ends_with("(rune)")
-                && !l.ends_with("(fractured)")
-                && !l.ends_with("(crafted)")
-                && !l.ends_with("(desecrated)")
+                && !l.contains("(enchant)")
+                && !l.contains("(implicit)")
+                && !l.contains("(rune)")
+                && !l.contains("(fractured)")
+                && !l.contains("(crafted)")
+                && !l.contains("(desecrated)")
                 && !re_first_uint().is_match(l)
         })
 }
@@ -565,7 +612,9 @@ fn parse_damage_line(val: &str, weapon: &mut WeaponStats, label: &str) {
                     "cold" => &mut weapon.cold_damage,
                     "lightning" => &mut weapon.lightning_damage,
                     "chaos" => &mut weapon.chaos_damage,
-                    _ => continue,
+                    // Untagged or `(augmented)` elemental pairs must never be dropped.
+                    "" | "augmented" => &mut weapon.extra_elemental_damage,
+                    _ => &mut weapon.extra_elemental_damage,
                 };
                 match target {
                     Some(existing) => {
@@ -610,6 +659,7 @@ fn compute_dps(weapon: &mut WeaponStats) {
         weapon.fire_damage.as_ref(),
         weapon.cold_damage.as_ref(),
         weapon.lightning_damage.as_ref(),
+        weapon.extra_elemental_damage.as_ref(),
     ]
     .into_iter()
     .flatten()
@@ -745,6 +795,14 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                     flags.sanitised = true;
                     continue;
                 }
+                "Sanctified" => {
+                    flags.sanctified = true;
+                    continue;
+                }
+                "Split" => {
+                    flags.split = true;
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -829,6 +887,14 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                             defences.spirit = re_first_uint().find(val).and_then(|m| m.as_str().parse().ok());
                             consumed_any_prop = true;
                         }
+                        "Charm Slots" => {
+                            defences.charm_slots = re_first_uint().find(val).and_then(|m| m.as_str().parse().ok());
+                            consumed_any_prop = true;
+                        }
+                        "Reload Time" | "Weapon Range" | "Area Level" | "Radius"
+                        | "Limited to" | "Number of Trials" | "Number of Rounds" | "Level" => {
+                            consumed_any_prop = true;
+                        }
                         "Physical Damage" | "Elemental Damage" | "Fire Damage" | "Cold Damage"
                         | "Lightning Damage" | "Chaos Damage" => {
                             parse_damage_line(val, &mut weapon, key);
@@ -863,16 +929,31 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
         if is_non_mod_section(section) || (passed_metadata && is_flavor_text_section(section, &rarity)) {
             continue;
         }
-        if matches!(rarity, ItemRarity::Currency | ItemRarity::Quest) {
+        if matches!(rarity, ItemRarity::Currency | ItemRarity::Quest | ItemRarity::Gem) {
             continue;
         }
+
+        let is_flask_or_charm = {
+            let ic = item_class.to_ascii_lowercase();
+            ic.contains("flask") || ic.contains("charm")
+        };
 
         // Parse modifiers (both simple Ctrl+C and advanced Ctrl+Alt+C)
         let mut pending: Option<PendingAdvHeader> = None;
         for line in lines {
+            if is_flask_or_charm
+                && (line.starts_with("Recovers ")
+                    || line.starts_with("Lasts ")
+                    || line.starts_with("Consumes ")
+                    || line.starts_with("Currently has "))
+            {
+                continue;
+            }
+
             if let Some(caps) = re_adv_header().captures(line) {
                 has_advanced_mod_info = true;
-                let kind = match caps.get(1).map(|m| m.as_str()) {
+                let kind_word = caps.get(1).map(|m| m.as_str());
+                let kind = match kind_word {
                     Some("Prefix") => {
                         adv_prefix_headers = adv_prefix_headers.saturating_add(1);
                         Some(ModifierKind::Prefix)
@@ -883,7 +964,10 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                     }
                     Some("Implicit") => Some(ModifierKind::Implicit),
                     Some("Enchant") => Some(ModifierKind::Enchant),
-                    Some("Rune") => Some(ModifierKind::Rune),
+                    Some("Rune") | Some("Soul Core") => Some(ModifierKind::Rune),
+                    Some("Desecrated") => Some(ModifierKind::Desecrated),
+                    Some("Fractured") => Some(ModifierKind::Fractured),
+                    Some("Crafted") => Some(ModifierKind::Crafted),
                     _ => Some(ModifierKind::Explicit),
                 };
                 let mod_name = caps.get(2).map(|m| m.as_str().trim().to_string()).filter(|s| !s.is_empty());
@@ -894,7 +978,7 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                         m.as_str()
                             .split(',')
                             .map(str::trim)
-                            .filter(|s| !s.is_empty())
+                            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unscalable value"))
                             .map(String::from)
                             .collect()
                     })
@@ -908,21 +992,28 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                 continue;
             }
 
-            // Detect inline tag overrides
+            // Never allow any `{ ... }` advanced header line to fall through as a modifier.
+            if line.starts_with('{') && line.ends_with('}') {
+                has_advanced_mod_info = true;
+                continue;
+            }
+
+            // Detect inline tag overrides using `.contains(...)` so trailing `— Unscalable Value`
+            // never breaks classification.
             let is_fractured = line.contains("(fractured)");
             if is_fractured {
                 flags.fractured = true;
             }
 
-            let kind = if line.ends_with("(implicit)") {
+            let kind = if line.contains("(implicit)") {
                 ModifierKind::Implicit
-            } else if line.ends_with("(enchant)") {
+            } else if line.contains("(enchant)") {
                 ModifierKind::Enchant
-            } else if line.ends_with("(rune)") {
+            } else if line.contains("(rune)") {
                 ModifierKind::Rune
-            } else if line.ends_with("(crafted)") {
+            } else if line.contains("(crafted)") {
                 ModifierKind::Crafted
-            } else if line.ends_with("(desecrated)") {
+            } else if line.contains("(desecrated)") {
                 ModifierKind::Desecrated
             } else if let Some(ref p) = pending {
                 p.kind.clone().unwrap_or(ModifierKind::Explicit)
@@ -943,11 +1034,27 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
             let primary_value = compute_primary_value(&normalized_text, &values);
             let (roll_percentile, is_over_rolled) =
                 compute_roll_metrics(primary_value, roll_min, roll_max);
-            let (mod_name, tier, tags) = if let Some(ref p) = pending {
+            let (mod_name, tier, mut tags) = if let Some(ref p) = pending {
                 (p.mod_name.clone(), p.tier, p.tags.clone())
             } else {
                 (None, None, Vec::new())
             };
+
+            // Preserve affix side on `(desecrated)` / `(crafted)` mods when advanced header knows it.
+            if matches!(kind, ModifierKind::Desecrated | ModifierKind::Crafted) {
+                if let Some(ref p) = pending {
+                    let side_tag = match p.kind {
+                        Some(ModifierKind::Prefix) => Some("prefix"),
+                        Some(ModifierKind::Suffix) => Some("suffix"),
+                        _ => None,
+                    };
+                    if let Some(side) = side_tag {
+                        if !tags.iter().any(|t| t.eq_ignore_ascii_case(side)) {
+                            tags.push(side.to_string());
+                        }
+                    }
+                }
+            }
 
             mod_idx += 1;
             modifiers.push(ParsedModifier {
@@ -969,6 +1076,13 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
                 trade_stat_id: None,
                 trade_stat_text: None,
             });
+        }
+    }
+
+    // Strip leading "Superior " from base_type on Normal and Unidentified items.
+    if rarity == ItemRarity::Normal || flags.unidentified {
+        if let Some(stripped) = base_type.strip_prefix("Superior ") {
+            base_type = stripped.trim().to_string();
         }
     }
 
@@ -1356,5 +1470,93 @@ Adds 1 to 8 Lightning Damage
         assert_eq!(item.item_level, Some(81));
         assert_eq!(item.prefix_count, Some(1));
         assert_eq!(item.suffix_count, Some(1));
+    }
+
+    #[test]
+    fn parses_augmented_elemental_damage_into_edps() {
+        let sample = r#"Item Class: Quarterstaves
+Rarity: Rare
+Arc Edge
+Gothic Quarterstaff
+--------
+Physical Damage: 50-100 (augmented)
+Elemental Damage: 24-48 (augmented), 12-30 (augmented)
+Attacks per Second: 1.50
+--------
+Item Level: 75
+--------
++10% to Fire Resistance"#;
+
+        let item = parse_poe2_item(sample).expect("should parse augmented ele damage");
+        // (24+12)=36, (48+30)=78 => avg 57.0 * 1.5 = 85.5
+        assert_eq!(item.weapon.extra_elemental_damage.as_ref().map(|d| (d.min, d.max)), Some((36.0, 78.0)));
+        assert_eq!(item.weapon.elemental_dps, Some(85.5));
+        // pDPS = 75.0 * 1.5 = 112.5; total = 198.0
+        assert_eq!(item.weapon.physical_dps, Some(112.5));
+        assert_eq!(item.weapon.total_dps, Some(198.0));
+    }
+
+    #[test]
+    fn strips_poe2_glossary_brackets_before_number_extraction() {
+        let (display, normalized, values, _, _) =
+            normalize_mod_text("25% increased [Freeze|Freeze Buildup] with [Critical] Hits");
+        assert_eq!(display, "25% increased Freeze Buildup with Critical Hits");
+        assert_eq!(normalized, "#% increased Freeze Buildup with Critical Hits");
+        assert_eq!(values, vec![25.0]);
+    }
+
+    #[test]
+    fn parses_hyphenated_range_as_two_positive_numbers() {
+        let (display, normalized, values, _, _) =
+            normalize_mod_text("Adds 15-25 Fire Damage to Attacks");
+        assert_eq!(display, "Adds 15-25 Fire Damage to Attacks");
+        assert_eq!(normalized, "Adds #-# Fire Damage to Attacks");
+        assert_eq!(values, vec![15.0, 25.0]);
+    }
+
+    #[test]
+    fn strips_superior_prefix_on_normal_and_unidentified_items() {
+        let normal_raw = r#"Item Class: Gloves
+Rarity: Normal
+Superior Moulded Mitts
+--------
+Quality: +12% (augmented)
+--------
+Item Level: 70"#;
+        let normal = parse_poe2_item(normal_raw).expect("should parse superior normal item");
+        assert_eq!(normal.base_type, "Moulded Mitts");
+
+        let unid_raw = r#"Item Class: Gloves
+Rarity: Rare
+Superior Moulded Mitts
+--------
+Item Level: 70
+--------
+Unidentified"#;
+        let unid = parse_poe2_item(unid_raw).expect("should parse superior unidentified item");
+        assert!(unid.flags.unidentified);
+        assert_eq!(unid.base_type, "Moulded Mitts");
+    }
+
+    #[test]
+    fn parses_sanctified_and_split_flags_and_rune_unscalable_tag() {
+        let sample = r#"Item Class: Body Armours
+Rarity: Rare
+Iron Ward
+Expert Plate
+--------
+Item Level: 80
+--------
+Gain 10% of Damage as Extra Lightning (rune) — Unscalable Value
+--------
+Sanctified
+--------
+Split"#;
+        let item = parse_poe2_item(sample).expect("should parse sanctified split plate");
+        assert!(item.flags.sanctified);
+        assert!(item.flags.split);
+        assert_eq!(item.modifiers.len(), 1);
+        assert_eq!(item.modifiers[0].kind, ModifierKind::Rune);
+        assert!(item.modifiers[0].is_unscalable);
     }
 }

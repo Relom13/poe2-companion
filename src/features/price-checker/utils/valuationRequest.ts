@@ -311,8 +311,9 @@ export function buildAutoPriceTradeRequest(params: {
   league: string;
   statusOption: TradeStatusOption;
   fetchLimit?: number;
+  excludeSellerAccount?: string | null;
 }): TradeSearchRequest {
-  const { item, league, statusOption, fetchLimit } = params;
+  const { item, league, statusOption, fetchLimit, excludeSellerAccount } = params;
   const baseReq = buildTradeSearchRequest({
     item,
     league,
@@ -342,6 +343,7 @@ export function buildAutoPriceTradeRequest(params: {
     filters: cappedFilters,
     extraStatGroups: [],
     fetchLimit: fetchLimit ?? (isComplexRare ? 20 : 10),
+    excludeSellerAccount: excludeSellerAccount?.trim() || null,
     localScoring: profile,
   };
 }
@@ -420,15 +422,18 @@ export function buildTradeSearchRequest(params: {
   }
 
   const isUnique = item.rarity === "unique";
+  const isUnidUnique = isUnique && item.flags.unidentified;
   const useCategory = !isUnique && toggles.useCategorySearch && Boolean(sf?.categoryFilter);
 
   return {
     league,
-    itemName: isUnique ? item.name : null,
-    baseType: isUnique || useCategory ? null : item.baseType,
+    itemName: isUnique && !isUnidUnique ? item.name : null,
+    baseType: isUnidUnique ? item.baseType : isUnique || useCategory ? null : item.baseType,
     categoryFilter: useCategory ? sf?.categoryFilter ?? null : null,
-    useExactUnique: isUnique,
-    rarityFilter: toggles.rarityFilter ?? (useCategory ? "nonunique" : null),
+    useExactUnique: isUnique && !isUnidUnique,
+    rarityFilter: isUnidUnique
+      ? "unique"
+      : (toggles.rarityFilter ?? (useCategory ? "nonunique" : null)),
     minItemLevel: toggles.useMinIlvl ? (toggles.minIlvlValue ?? item.itemLevel) : null,
     minQuality: toggles.useMinQuality ? (sf?.minQuality ?? item.quality) : null,
     minRuneSockets: toggles.useMinSockets ? (sf?.minRuneSockets ?? item.socketsCount) : null,
@@ -440,6 +445,7 @@ export function buildTradeSearchRequest(params: {
     minEvasion,
     minEnergyShield,
     corrupted: toggles.corruptedFilter,
+    identified: isUnidUnique ? false : null,
     statusOption,
     minPriceDivine: null,
     sortPriceDesc: false,
@@ -688,12 +694,65 @@ export function buildFinishedPolishAutoPriceRequest(params: {
   if (!fp) return null;
 
   const baseReq = buildAutoPriceTradeRequest({ ...params });
+  const hasFinishedDps = Boolean(fp.finishedTotalDps && fp.finishedTotalDps > 0);
+  const physDominant =
+    hasFinishedDps &&
+    Boolean(
+      fp.finishedPhysicalDps &&
+        fp.finishedTotalDps &&
+        fp.finishedPhysicalDps >= fp.finishedTotalDps * 0.78
+    );
+  const hasFinishedDef = Boolean(fp.finishedAr || fp.finishedEv || fp.finishedEs);
+
+  // Strip local weapon/defence explicit filters now covered by finished equipment totals
+  const strippedStatIds = new Set<string>();
+  for (const m of params.item.modifiers) {
+    if (!m.tradeStatId) continue;
+    const n = m.normalizedText.toLowerCase();
+    const isLocalDmg =
+      hasFinishedDps &&
+      ((n.includes("adds # to #") &&
+        n.includes("damage") &&
+        !n.includes("to attacks") &&
+        !n.includes("to spells")) ||
+        n.includes("increased physical damage"));
+    const isLocalDef =
+      hasFinishedDef &&
+      (n.includes("to armour") ||
+        n.includes("increased armour") ||
+        n.includes("to evasion") ||
+        n.includes("increased evasion") ||
+        n.includes("to maximum energy shield") ||
+        n.includes("increased energy shield"));
+    if (isLocalDmg || isLocalDef) {
+      strippedStatIds.add(m.tradeStatId);
+    }
+  }
+
+  const nextLocalScoring: LocalScoringProfile | null = baseReq.localScoring
+    ? {
+        ...baseReq.localScoring,
+        totalDps: fp.finishedTotalDps ?? baseReq.localScoring.totalDps,
+        armour: fp.finishedAr ?? baseReq.localScoring.armour,
+        evasion: fp.finishedEv ?? baseReq.localScoring.evasion,
+        energyShield: fp.finishedEs ?? baseReq.localScoring.energyShield,
+      }
+    : null;
+
   return {
     ...baseReq,
-    minTotalDps: fp.finishedTotalDps ? Math.floor(fp.finishedTotalDps * 0.9) : null,
-    minPhysicalDps: null,
+    minTotalDps:
+      !physDominant && fp.finishedTotalDps
+        ? Math.floor(fp.finishedTotalDps * 0.9)
+        : null,
+    minPhysicalDps:
+      physDominant && fp.finishedPhysicalDps
+        ? Math.floor(fp.finishedPhysicalDps * 0.9)
+        : null,
     minArmour: fp.finishedAr ? Math.floor(fp.finishedAr * 0.88) : null,
     minEvasion: fp.finishedEv ? Math.floor(fp.finishedEv * 0.88) : null,
     minEnergyShield: fp.finishedEs ? Math.floor(fp.finishedEs * 0.88) : null,
+    filters: baseReq.filters.filter((f) => !strippedStatIds.has(f.statId)),
+    localScoring: nextLocalScoring,
   };
 }

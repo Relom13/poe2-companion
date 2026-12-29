@@ -1,5 +1,111 @@
 @import "tailwindcss";
 
+@theme {
+  /* ExileLedger — Core Semantic Tokens (from Stitch DESIGN.md) */
+  --color-primary: #ffb870;
+  --color-on-primary: #4a2800;
+  --color-primary-container: #ce7e1b;
+  --color-on-primary-container: #3b1f00;
+  --color-secondary: #efbd8e;
+  --color-on-secondary: #472a07;
+  --color-secondary-container: #64421d;
+  --color-on-secondary-container: #dfaf81;
+  --color-tertiary: #81cfff;
+  --color-on-tertiary: #00344b;
+
+  --color-background: #19120c;
+  --color-on-background: #efe0d4;
+  --color-surface: #19120c;
+  --color-surface-container-lowest: #130d07;
+  --color-surface-container-low: #221a13;
+  --color-surface-container: #261e17;
+  --color-surface-container-high: #312821;
+  --color-surface-container-highest: #3c332b;
+  --color-on-surface: #efe0d4;
+  --color-on-surface-variant: #d9c3b0;
+  --color-outline: #a18d7d;
+  --color-outline-variant: #534436;
+  --color-inverse-surface: #efe0d4;
+  --color-inverse-on-surface: #372f27;
+
+  --color-success: #4ade80;
+  --color-on-success: #052e16;
+  --color-warning: #fbbf24;
+  --color-on-warning: #451a03;
+  --color-error: #ffb4ab;
+  --color-on-error: #690005;
+  --color-error-container: #93000a;
+  --color-on-error-container: #ffdad6;
+
+  /* Remap Tailwind stone ramp -> ExileLedger obsidian-to-parchment */
+  --color-stone-50: #f7efe7;
+  --color-stone-100: #efe0d4;
+  --color-stone-200: #e6d5c6;
+  --color-stone-300: #d9c3b0;
+  --color-stone-400: #c2ac99;
+  --color-stone-500: #a18d7d;
+  --color-stone-600: #6f5d4e;
+  --color-stone-700: #534436;
+  --color-stone-800: #312821;
+  --color-stone-900: #221a13;
+  --color-stone-950: #130d07;
+
+  /* Remap Tailwind amber ramp -> ExileLedger burnished brass & gold */
+  --color-amber-50: #fbf0e4;
+  --color-amber-100: #f6d9bc;
+  --color-amber-200: #efbd8e;
+  --color-amber-300: #ffb870;
+  --color-amber-400: #ffb870;
+  --color-amber-500: #ce7e1b;
+  --color-amber-600: #b56b17;
+  --color-amber-700: #8f5713;
+  --color-amber-800: #64421d;
+  --color-amber-900: #4a2800;
+  --color-amber-950: #2e1906;
+
+  /* Harmonize semantic accent ramps */
+  --color-emerald-300: #6ee7a0;
+  --color-emerald-400: #4ade80;
+  --color-emerald-500: #22c55e;
+  --color-emerald-950: #0d2416;
+
+  --color-rose-200: #ffdad6;
+  --color-rose-300: #ffb4ab;
+  --color-rose-400: #f8897e;
+  --color-rose-950: #3d0c0e;
+
+  --color-sky-200: #b8e4ff;
+  --color-sky-300: #81cfff;
+  --color-sky-400: #56b9f5;
+  --color-sky-950: #092434;
+
+  /* ExileLedger Typography Hierarchy */
+  --font-display: "EB Garamond", Georgia, Cambria, "Times New Roman", serif;
+  --font-headline: "EB Garamond", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Razor-sharp architectural geometry (0px corners, rounded-full preserved for dots) */
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+  --radius-full: 9999px;
+
+  /* Flat tonal step wireframe containers (zero drop shadows) */
+  --shadow-2xs: none;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-xl: none;
+  --shadow-2xl: none;
+}
+
 @layer base {
   html,
   body,
@@ -7,8 +113,91 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: var(--font-sans);
+    background-color: transparent;
+    color: var(--color-on-surface);
   }
+
+  /* Archival serif display headings */
+  h1,
+  h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  /* Tabular numerals for ledger alignment */
+  table,
+  .font-mono,
+  kbd {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Crisp hairline borders matching outline-variant (#534436) */
+  .border-stone-800,
+  .border-stone-800\/80,
+  .border-stone-800\/90,
+  .border-stone-800\/70,
+  .border-stone-800\/60 {
+    border-color: var(--color-outline-variant);
+  }
+
+  .divide-stone-800 > :not(:last-child),
+  .divide-stone-800\/80 > :not(:last-child),
+  .divide-stone-800\/70 > :not(:last-child) {
+    border-color: var(--color-outline-variant);
+  }
+
+  /* Mechanical 100ms ease-out micro-interaction */
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-duration: 100ms;
+    transition-timing-function: ease-out;
+  }
+
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: var(--color-primary);
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 1px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+}
+
+/* Signature ExileLedger L-shaped corner bracket ticks */
+.exile-brackets {
+  position: relative;
+}
+
+.exile-brackets::before,
+.exile-brackets::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.exile-brackets::before {
+  top: -1px;
+  left: -1px;
+  border-top: 1px solid var(--color-primary);
+  border-left: 1px solid var(--color-primary);
+}
+
+.exile-brackets::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 1px solid var(--color-primary);
+  border-right: 1px solid var(--color-primary);
 }
 
 .overlay-drag {
@@ -19,20 +208,21 @@
   -webkit-app-region: no-drag;
 }
 
+/* Sharp brass-and-obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--color-surface-container-lowest);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(168, 162, 158, 0.25);
-  border-radius: 9999px;
+  background: var(--color-outline-variant);
+  border-radius: 0px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 155, 56, 0.45);
+  background: var(--color-primary-container);
 }

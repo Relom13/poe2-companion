@@ -126,12 +126,34 @@ pub(crate) fn mod_array(item: Option<&serde_json::Value>, field: &str) -> Vec<Li
 }
 
 pub(crate) fn parse_uint_from_str(s: &str) -> Option<u32> {
-    let digits: String = s
-        .chars()
-        .take_while(|c| !c.is_whitespace())
-        .filter(|c| c.is_ascii_digit())
-        .collect();
+    let mut digits = String::new();
+    let mut started = false;
+    for c in s.trim().chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            started = true;
+        } else if started {
+            break;
+        } else if c == '+' {
+            continue;
+        } else {
+            break;
+        }
+    }
     digits.parse().ok()
+}
+
+pub(crate) fn parse_int_from_str(s: &str) -> Option<i32> {
+    let trimmed = s.trim();
+    let (neg, rest) = if let Some(r) = trimmed.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = trimmed.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, trimmed)
+    };
+    let abs = parse_uint_from_str(rest)? as i32;
+    Some(if neg { -abs } else { abs })
 }
 
 pub(crate) fn parse_listing(raw: serde_json::Value) -> Option<TradeListing> {
@@ -274,7 +296,7 @@ pub(crate) fn parse_listing(raw: serde_json::Value) -> Option<TradeListing> {
             }
             let joined = values.join(", ");
             match name {
-                "Quality" => quality = parse_uint_from_str(&joined).map(|v| v as i32),
+                "Quality" => quality = parse_int_from_str(&joined),
                 "Armour" => armour = parse_uint_from_str(&joined),
                 "Evasion Rating" => evasion = parse_uint_from_str(&joined),
                 "Energy Shield" => energy_shield = parse_uint_from_str(&joined),
@@ -435,5 +457,14 @@ mod tests {
         assert_eq!(parsed.explicit_mods[0].tier.as_deref(), Some("S5"));
         assert_eq!(parsed.explicit_mods[0].range.as_deref(), Some("21–25"));
         assert_eq!(parsed.explicit_mods[1].name.as_deref(), Some("Cobalt"));
+    }
+
+    #[test]
+    fn parses_uint_stopping_at_first_non_digit_and_preserves_negative_quality() {
+        assert_eq!(parse_uint_from_str("+20%"), Some(20));
+        assert_eq!(parse_uint_from_str("12-34"), Some(12));
+        assert_eq!(parse_uint_from_str("548(augmented)"), Some(548));
+        assert_eq!(parse_int_from_str("-12%"), Some(-12));
+        assert_eq!(parse_int_from_str("+20%"), Some(20));
     }
 }

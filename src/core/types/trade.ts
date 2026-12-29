@@ -91,6 +91,8 @@ export interface TradeSearchRequest {
   minEvasion: number | null;
   minEnergyShield: number | null;
   corrupted: boolean | null;
+  identified?: boolean | null;
+  excludeSellerAccount?: string | null;
   statusOption: TradeStatusOption;
   minPriceDivine?: number | null;
   sortPriceDesc?: boolean;

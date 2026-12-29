@@ -10,6 +10,15 @@ pub enum DisplayMode {
     Dual,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -29,6 +38,22 @@ pub struct AppConfig {
     pub client_log_path: String,
     #[serde(default)]
     pub client_log_enabled: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub overlay_pinned: bool,
+    #[serde(default)]
+    pub overlay_bounds: Option<WindowBounds>,
+    #[serde(default)]
+    pub auto_show_overlay_on_whisper: bool,
+    #[serde(default)]
+    pub waystone_hazard_profile: Vec<String>,
+    #[serde(default)]
+    pub oauth_client_id: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_min_stash_value() -> f64 {
@@ -53,6 +78,12 @@ impl Default for AppConfig {
             stash_stale_warning_hours: default_stash_stale_warning_hours(),
             client_log_path: String::new(),
             client_log_enabled: false,
+            minimize_to_tray: true,
+            overlay_pinned: true,
+            overlay_bounds: None,
+            auto_show_overlay_on_whisper: false,
+            waystone_hazard_profile: Vec::new(),
+            oauth_client_id: String::new(),
         }
     }
 }

@@ -260,6 +260,9 @@ export interface PriceEstimate {
   divineRateUsed: number;
   highMatchCount?: number;
   avgSimilarityPct?: number | null;
+  priceFixSuspectsCount?: number;
+  duplicateSellerSkippedCount?: number;
+  freshSnipesCount?: number;
 }
 
 export interface ManualItemValuationPayload {

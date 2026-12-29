@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ExternalLink,
   Scale,
@@ -17,6 +17,7 @@ interface Props {
   estimatedCraftCostExalted: number;
   estimatedCraftCostLabel: string;
   targetGroupIds: string[];
+  minTier?: number | null;
   craftContextLabel: string;
   isOneShot?: boolean;
   expectedAttempts?: number;
@@ -38,6 +39,7 @@ export function CraftVsBuyCard({
   estimatedCraftCostExalted,
   estimatedCraftCostLabel,
   targetGroupIds,
+  minTier,
   craftContextLabel,
   isOneShot = false,
   expectedAttempts = 1,
@@ -48,8 +50,15 @@ export function CraftVsBuyCard({
   const [error, setError] = useState<string | null>(null);
   const [tradeResp, setTradeResp] = useState<TradeSearchResponse | null>(null);
 
+  const targetKey = targetGroupIds.join(",");
+  useEffect(() => {
+    setTradeResp(null);
+    setError(null);
+  }, [item.id, league, targetKey, minTier]);
+
   const parsedBaseCost = Math.max(0, Number.parseFloat(baseCostEx) || 0);
-  const baseMultiplier = isOneShot ? Math.max(1, expectedAttempts) : 1;
+  const canMultiplyBase = item.rarity === "normal" || item.rarity === "magic";
+  const baseMultiplier = isOneShot && canMultiplyBase ? Math.max(1, expectedAttempts) : 1;
   const totalBaseCost = parsedBaseCost * baseMultiplier;
   const totalCraftCost = totalBaseCost + estimatedCraftCostExalted;
 
@@ -68,6 +77,7 @@ export function CraftVsBuyCard({
         item,
         league,
         targetGroupIds,
+        minTier: minTier ?? null,
       });
       setTradeResp(resp);
     } catch (err) {

@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::AppState;
 use crate::core::config::{AppConfig, DisplayMode};
-use crate::core::window_manager::{apply_display_mode, register_overlay_shortcut};
+use crate::core::window_manager::{apply_display_mode, register_overlay_shortcut_with_fallback};
 
 #[tauri::command]
 pub async fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
@@ -18,12 +18,22 @@ pub async fn update_config(
     state: State<'_, AppState>,
     new_config: AppConfig,
 ) -> Result<AppConfig, String> {
-    let old_shortcut = state.config.read().await.overlay_shortcut.clone();
-    let old_mode = state.config.read().await.display_mode.clone();
-    let old_league = state.config.read().await.league.clone();
+    let old_cfg = state.config.read().await.clone();
+    let old_shortcut = old_cfg.overlay_shortcut;
+    let old_mode = old_cfg.display_mode;
+    let old_league = old_cfg.league;
+    let old_contact = old_cfg.contact_info;
 
     if new_config.overlay_shortcut != old_shortcut {
-        register_overlay_shortcut(&app, &new_config.overlay_shortcut)?;
+        register_overlay_shortcut_with_fallback(
+            &app,
+            &new_config.overlay_shortcut,
+            Some(&old_shortcut),
+        )?;
+    }
+
+    if new_config.contact_info != old_contact {
+        state.trade_client.set_user_agent(new_config.user_agent()).await;
     }
 
     state

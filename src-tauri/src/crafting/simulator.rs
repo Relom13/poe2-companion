@@ -57,8 +57,7 @@ fn round2(v: f64) -> f64 {
 fn recount_slots(item: &mut ParsedItem, pool: &[ModGroupDef]) {
     let (max_p, max_s) = match item.rarity {
         ItemRarity::Normal => (0u8, 0u8),
-        ItemRarity::Magic => (1u8, 1u8),
-        _ => (3u8, 3u8),
+        _ => super::max_affixes_for_item(classify_item_pool(item), &item.rarity),
     };
     let mut p_cnt = 0u8;
     let mut s_cnt = 0u8;
@@ -110,6 +109,7 @@ fn recount_slots(item: &mut ParsedItem, pool: &[ModGroupDef]) {
     item.has_advanced_mod_info = true;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pick_weighted_mod<'a>(
     rng: &mut FastRng,
     pool: &'a [ModGroupDef],
@@ -149,8 +149,16 @@ fn pick_weighted_mod<'a>(
                 continue;
             }
         }
+        let max_unlocked_ilvl = g
+            .tiers
+            .iter()
+            .filter(|t| t.min_ilvl <= ilvl)
+            .map(|t| t.min_ilvl)
+            .max()
+            .unwrap_or(0);
+        let effective_floor = mod_level_floor.min(max_unlocked_ilvl);
         for tier in &g.tiers {
-            if tier.min_ilvl <= ilvl && tier.min_ilvl >= mod_level_floor {
+            if tier.min_ilvl <= ilvl && tier.min_ilvl >= effective_floor {
                 candidates.push((g, tier, tier.weight));
                 total_weight += tier.weight as u64;
             }
@@ -161,7 +169,7 @@ fn pick_weighted_mod<'a>(
         return None;
     }
 
-    let mut roll = (rng.next_u64() % total_weight) as u64;
+    let mut roll = rng.next_u64() % total_weight;
     for (g, tier, w) in candidates {
         if roll < w as u64 {
             return Some((g, tier));
@@ -215,6 +223,7 @@ fn make_parsed_mod(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_one_mod(
     rng: &mut FastRng,
     item: &mut ParsedItem,
@@ -321,6 +330,9 @@ fn remove_one_mod(
                 (ModifierKind::Suffix, ModSide::Suffix) => true,
                 (ModifierKind::Desecrated, ModSide::Prefix) => !m.tags.iter().any(|t| t == "suffix"),
                 (ModifierKind::Desecrated, ModSide::Suffix) => m.tags.iter().any(|t| t == "suffix"),
+                (ModifierKind::Explicit, s) => {
+                    match_modifier_to_group(m, pool).map(|g| g.side) == Some(s)
+                }
                 _ => false,
             };
             if !matches_side {
@@ -372,6 +384,11 @@ pub fn simulate_craft_step(
 
     let mut next = item.clone();
     let pool = build_mod_pool_for_item(&next);
+    if pool.is_empty() {
+        return Err(
+            "No crafting modifier pool is available for this item class yet.".to_string(),
+        );
+    }
     recount_slots(&mut next, &pool);
     let mut rng = FastRng::from_entropy();
 
@@ -419,80 +436,88 @@ pub fn simulate_craft_step(
             }
             summary = format!("Upgraded Normal → Rare with {} modifiers.", added_mods.len());
         }
-        "essence" => {
-            if next.rarity != ItemRarity::Normal {
-                return Err("Standard Essence requires a Normal item.".to_string());
-            }
-            let ess = action
-                .essence_name
-                .clone()
-                .unwrap_or_else(|| "Essence of Speed".to_string());
-            action_label = ess.clone();
-            materials.push(resolve_material(&ess, 1.0, economy, rates));
-            next.rarity = ItemRarity::Magic;
-            recount_slots(&mut next, &pool);
-            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, 0, Some(&ess), false, step_index, 0) {
-                added_mods.push(m);
-                summary = format!("Upgraded Normal → Magic with guaranteed {ess} tag.");
-            } else {
-                succeeded = false;
-                summary = format!("No eligible modifiers for {ess} on this item class.");
-            }
-        }
-        "augment" => {
+        "essence" | "greater_essence" => {
             if next.rarity != ItemRarity::Magic {
-                return Err("Orb of Augmentation requires a Magic item.".to_string());
+                return Err("In PoE 2 0.3.0+, Essences and Greater Essences require a Magic item (Magic → Rare).".to_string());
             }
-            if next.open_prefixes.unwrap_or(0) == 0 && next.open_suffixes.unwrap_or(0) == 0 {
-                return Err("Magic item already has both Prefix and Suffix filled.".to_string());
-            }
-            action_label = "Orb of Augmentation".to_string();
-            materials.push(resolve_material("Orb of Augmentation", 1.0, economy, rates));
-            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, 0, None, false, step_index, 0) {
-                added_mods.push(m);
-                summary = "Added 1 modifier to the open Magic slot.".to_string();
+            let default_ess = if action.action_id == "greater_essence" {
+                "Greater Essence of Speed"
             } else {
-                succeeded = false;
-                summary = "Could not roll a modifier into the open Magic slot.".to_string();
-            }
-        }
-        "regal" | "greater_regal" | "perfect_regal" => {
-            if next.rarity != ItemRarity::Magic {
-                return Err("Regal Orb requires a Magic item.".to_string());
-            }
-            let (orb_name, floor) = match action.action_id.as_str() {
-                "greater_regal" => ("Greater Regal Orb", 35u32),
-                "perfect_regal" => ("Perfect Regal Orb", 50u32),
-                _ => ("Regal Orb", 0u32),
+                "Essence of Speed"
             };
-            action_label = orb_name.to_string();
-            materials.push(resolve_material(orb_name, 1.0, economy, rates));
-            next.rarity = ItemRarity::Rare;
-            recount_slots(&mut next, &pool);
-            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, floor, None, false, step_index, 0) {
-                added_mods.push(m);
-            }
-            summary = format!("Upgraded Magic → Rare using {orb_name}.");
-        }
-        "greater_essence" => {
-            if next.rarity != ItemRarity::Magic {
-                return Err("Greater Essence requires a Magic item.".to_string());
-            }
-            let g_ess = action
+            let ess_name = action
                 .essence_name
                 .clone()
-                .unwrap_or_else(|| "Greater Essence of Speed".to_string());
-            action_label = g_ess.clone();
-            materials.push(resolve_material(&g_ess, 1.0, economy, rates));
+                .unwrap_or_else(|| default_ess.to_string());
+            action_label = ess_name.clone();
+            materials.push(resolve_material(&ess_name, 1.0, economy, rates));
             next.rarity = ItemRarity::Rare;
             recount_slots(&mut next, &pool);
-            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, 0, Some(&g_ess), false, step_index, 0) {
+            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, 0, Some(&ess_name), false, step_index, 0) {
                 added_mods.push(m);
-                summary = format!("Upgraded Magic → Rare with guaranteed {g_ess} tag.");
+                summary = format!("Upgraded Magic → Rare with guaranteed {ess_name} tag.");
             } else {
                 succeeded = false;
-                summary = format!("No available modifier matched {g_ess} on this item.");
+                summary = format!("No available modifier matched {ess_name} on this item.");
             }
+        }
+        "perfect_essence" => {
+            if next.rarity != ItemRarity::Rare {
+                return Err("Perfect Essence requires a Rare item (PoE 2 0.3.0+ replacement mechanic).".to_string());
+            }
+            let p_ess = action
+                .essence_name
+                .clone()
+                .unwrap_or_else(|| "Perfect Essence of Speed".to_string());
+            let lookup_name = p_ess.replacen("Perfect Essence", "Greater Essence", 1);
+            action_label = p_ess.clone();
+            materials.push(resolve_material(&p_ess, 1.0, economy, rates));
+
+            if let Some(rem) = remove_one_mod(&mut rng, &mut next, &pool, None, false, false) {
+                removed_mods.push(rem);
+                if let Some(add) = add_one_mod(&mut rng, &mut next, &pool, None, 0, Some(&lookup_name), false, step_index, 0) {
+                    added_mods.push(add);
+                    summary = format!("Replaced 1 mod with guaranteed {p_ess} tag.");
+                } else {
+                    succeeded = false;
+                    summary = format!("Removed 1 mod, but no eligible {p_ess} mod was available to add.");
+                }
+            } else {
+                return Err("No eligible non-fractured modifier available to replace with Perfect Essence.".to_string());
+            }
+        }
+        "fracturing_orb" => {
+            if next.rarity != ItemRarity::Rare {
+                return Err("Fracturing Orb requires a Rare item.".to_string());
+            }
+            if next.modifiers.iter().any(|m| m.is_fractured) {
+                return Err("This item already has a Fractured modifier.".to_string());
+            }
+            let eligible: Vec<usize> = next
+                .modifiers
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    matches!(
+                        m.kind,
+                        ModifierKind::Prefix | ModifierKind::Suffix | ModifierKind::Explicit
+                    )
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if eligible.len() < 4 {
+                return Err(format!(
+                    "Fracturing Orb requires at least 4 non-desecrated explicit modifiers (currently {}).",
+                    eligible.len()
+                ));
+            }
+            action_label = "Fracturing Orb".to_string();
+            materials.push(resolve_material("Fracturing Orb", 1.0, economy, rates));
+            let pick = eligible[rng.gen_range(eligible.len())];
+            next.modifiers[pick].is_fractured = true;
+            let locked_text = next.modifiers[pick].text.clone();
+            added_mods.push(format!("Fractured (locked): {locked_text}"));
+            summary = format!("Fractured and permanently locked: {locked_text}");
         }
         "exalt" | "greater_exalt" | "perfect_exalt" | "omen_sinistral_exalt" | "omen_dextral_exalt" | "omen_greater_exalt" => {
             if next.rarity != ItemRarity::Rare {

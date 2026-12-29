@@ -31,6 +31,7 @@ export interface WeaponStats {
   fireDamage: DamageRange | null;
   coldDamage: DamageRange | null;
   lightningDamage: DamageRange | null;
+  extraElementalDamage?: DamageRange | null;
   chaosDamage: DamageRange | null;
   criticalHitChance: number | null;
   attacksPerSecond: number | null;
@@ -47,6 +48,7 @@ export interface DefenceStats {
   ward: number | null;
   blockChance: number | null;
   spirit: number | null;
+  charmSlots?: number | null;
 }
 
 export interface ItemRequirements {
@@ -62,6 +64,8 @@ export interface ItemFlags {
   mirrored: boolean;
   fractured: boolean;
   sanitised: boolean;
+  sanctified?: boolean;
+  split?: boolean;
 }
 
 export interface ParsedModifier {

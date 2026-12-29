@@ -7,6 +7,7 @@ pub mod currency_rates;
 pub mod price_estimator;
 pub mod similarity_scorer;
 pub mod stash_valuator;
+pub mod waystone_safety;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ pub use stash_valuator::{
     evaluate_stash_entries, EconomySnapshot, RawStashEntry, StashItemStatus,
     StashValuationResponse, StashValuedItem,
 };
+pub use waystone_safety::{evaluate_waystone_safety, HazardMatch, WaystoneSafetyReport};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

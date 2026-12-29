@@ -33,11 +33,20 @@ pub fn decode_pob2_code(input: &str) -> Result<Pob2Build, String> {
     parse_pob2_xml(&xml)
 }
 
+const MAX_POB_BASE64_BYTES: usize = 2 * 1024 * 1024;
+const MAX_POB_XML_BYTES: u64 = 16 * 1024 * 1024;
+
 pub fn decode_compressed_code(code: &str) -> Result<String, String> {
+    if code.len() > MAX_POB_BASE64_BYTES {
+        return Err("Build code exceeds maximum allowed size (2 MB).".to_string());
+    }
     // Strip all whitespace/newlines users may accidentally copy from web pages.
     let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() {
         return Err("Build code is empty.".to_string());
+    }
+    if compact.len() > MAX_POB_BASE64_BYTES {
+        return Err("Build code exceeds maximum allowed size (2 MB).".to_string());
     }
 
     // PoB2 uses URL-safe Base64 ('-' and '_'), with or without '=' padding.
@@ -51,11 +60,12 @@ pub fn decode_compressed_code(code: &str) -> Result<String, String> {
         .map_err(|e| format!("Invalid PoB2 Base64 string: {e}"))?;
 
     // Standard PoB2 uses Zlib compression; fall back to raw deflate if needed.
+    // Cap decompressed output at 16 MB to prevent zip-bomb memory exhaustion.
     let mut xml = String::new();
-    let mut zlib = ZlibDecoder::new(compressed.as_slice());
+    let mut zlib = ZlibDecoder::new(compressed.as_slice()).take(MAX_POB_XML_BYTES);
     if zlib.read_to_string(&mut xml).is_err() || xml.trim().is_empty() {
         xml.clear();
-        let mut deflate = DeflateDecoder::new(compressed.as_slice());
+        let mut deflate = DeflateDecoder::new(compressed.as_slice()).take(MAX_POB_XML_BYTES);
         deflate
             .read_to_string(&mut xml)
             .map_err(|e| format!("Failed to decompress PoB2 Zlib payload: {e}"))?;

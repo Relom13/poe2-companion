@@ -245,6 +245,7 @@ pub fn build_corruption_report(item: &ParsedItem) -> Option<CorruptionPotentialR
 }
 
 /// Empirically summarizes what makes the top expensive corrupted listings of a Unique valuable.
+#[allow(clippy::too_many_arguments)]
 pub fn summarize_corrupted_jackpots(
     item_name: &str,
     item_class: &str,
@@ -310,7 +311,7 @@ pub fn summarize_corrupted_jackpots(
     }
 
     let mut enchants_sorted: Vec<(String, Vec<f64>)> = enchant_map.into_iter().collect();
-    enchants_sorted.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    enchants_sorted.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
 
     for (text, mut vals) in enchants_sorted.into_iter().take(5) {
         vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));

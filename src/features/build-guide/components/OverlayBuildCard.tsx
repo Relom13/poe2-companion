@@ -194,7 +194,7 @@ export function OverlayBuildCard({
                     return (
                       <div
                         key={`${grp.index}-${grp.label}`}
-                        className="rounded-xl border border-stone-800/90 bg-[#171614]/95 px-2.5 py-2 space-y-1.5"
+                        className="rounded-none border border-outline-variant bg-surface-container-low/95 px-2.5 py-2 space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">

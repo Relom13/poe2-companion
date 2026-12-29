@@ -1,3 +1,4 @@
+pub mod oauth;
 pub mod rate_limiter;
 pub mod stat_matcher;
 pub mod trade2;

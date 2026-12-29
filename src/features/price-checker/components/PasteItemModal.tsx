@@ -19,7 +19,7 @@ export function PasteItemModal({ open, onClose, onParse }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-stone-700 bg-[#181614] p-5 shadow-2xl">
+      <div className="exile-brackets w-full max-w-xl rounded-none border border-outline-variant bg-surface-container p-5">
         <h3 className="text-sm font-bold text-stone-100">Paste or Load a Test PoE 2 Item</h3>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {SAMPLE_ITEMS.map((s) => (

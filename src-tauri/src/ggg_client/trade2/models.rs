@@ -85,6 +85,10 @@ pub struct TradeSearchRequest {
     pub min_evasion: Option<u32>,
     pub min_energy_shield: Option<u32>,
     pub corrupted: Option<bool>,
+    #[serde(default)]
+    pub identified: Option<bool>,
+    #[serde(default)]
+    pub exclude_seller_account: Option<String>,
     #[serde(default = "default_status_option")]
     pub status_option: String, // "securable" (Instant Buyout) | "online" | "any"
     #[serde(default)]

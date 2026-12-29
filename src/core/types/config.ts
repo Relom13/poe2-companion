@@ -1,5 +1,12 @@
 export type DisplayMode = "desktop" | "overlay" | "dual";
 
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface AppConfig {
   league: string;
   overlayShortcut: string;
@@ -12,6 +19,12 @@ export interface AppConfig {
   stashStaleWarningHours: number;
   clientLogPath: string;
   clientLogEnabled: boolean;
+  minimizeToTray?: boolean;
+  overlayPinned?: boolean;
+  overlayBounds?: WindowBounds | null;
+  autoShowOverlayOnWhisper?: boolean;
+  waystoneHazardProfile?: string[];
+  oauthClientId?: string;
 }
 
 export interface RateRule {

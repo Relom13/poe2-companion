@@ -4,6 +4,10 @@ use tauri::State;
 
 use super::AppState;
 use crate::core::config::AppConfig;
+use crate::ggg_client::oauth::{
+    disconnect_oauth, fetch_private_stash_tabs, load_oauth_status, start_oauth_pkce_flow,
+    OAuthStashTabSummary, OAuthStatus,
+};
 use crate::valuation::StashValuationResponse;
 
 fn saved_stash_path() -> PathBuf {
@@ -54,4 +58,47 @@ pub fn clear_stash_valuation_state() -> Result<(), String> {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_oauth_status(state: State<'_, AppState>) -> Result<OAuthStatus, String> {
+    let client_id = state.config.read().await.oauth_client_id.clone();
+    Ok(load_oauth_status(&client_id))
+}
+
+#[tauri::command]
+pub async fn connect_ggg_oauth(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OAuthStatus, String> {
+    let (client_id, contact_info) = {
+        let cfg = state.config.read().await;
+        (cfg.oauth_client_id.clone(), cfg.contact_info.clone())
+    };
+    start_oauth_pkce_flow(&client_id, &contact_info, move |url| {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Failed to open browser for GGG OAuth: {e}"))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn disconnect_ggg_oauth(state: State<'_, AppState>) -> Result<OAuthStatus, String> {
+    disconnect_oauth()?;
+    let client_id = state.config.read().await.oauth_client_id.clone();
+    Ok(load_oauth_status(&client_id))
+}
+
+#[tauri::command]
+pub async fn fetch_oauth_private_stash_tabs(
+    league: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<OAuthStashTabSummary>, String> {
+    let (client_id, contact_info) = {
+        let cfg = state.config.read().await;
+        (cfg.oauth_client_id.clone(), cfg.contact_info.clone())
+    };
+    fetch_private_stash_tabs(&league, &client_id, &contact_info).await
 }

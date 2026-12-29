@@ -1,17 +1,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine;
 use regex::Regex;
 use reqwest::Client;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 use crate::core::config::AppConfig;
+use crate::core::icon_protocol::build_icon_url;
 
-/// Bumped cache directory version so previously mismatched icons are ignored cleanly.
+/// Bumped cache directory version so previously missed/renamed gem icons are fetched cleanly.
 fn icons_cache_dir() -> PathBuf {
-    AppConfig::cache_dir().join("gem_icons_v2")
+    AppConfig::cache_dir().join("gem_icons_v3")
 }
 
 fn sanitize_cache_key(name: &str) -> String {
@@ -24,12 +26,13 @@ fn sanitize_cache_key(name: &str) -> String {
         .to_string()
 }
 
-fn read_cached_icon_data_url(dir: &Path, key: &str) -> Option<String> {
-    for (ext, mime) in [("webp", "image/webp"), ("png", "image/png"), ("jpg", "image/jpeg")] {
-        let p = dir.join(format!("{key}.{ext}"));
-        if let Ok(bytes) = std::fs::read(&p) {
-            if !bytes.is_empty() && bytes.len() < 512_000 {
-                return Some(format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&bytes)));
+fn cached_icon_url(dir: &Path, key: &str) -> Option<String> {
+    for ext in ["webp", "png", "jpg"] {
+        let filename = format!("{key}.{ext}");
+        let p = dir.join(&filename);
+        if let Ok(meta) = std::fs::metadata(&p) {
+            if meta.is_file() && meta.len() > 0 && meta.len() < 512_000 {
+                return Some(build_icon_url("gem", &filename));
             }
         }
     }
@@ -55,7 +58,6 @@ fn mark_negative_cache(dir: &Path, key: &str) {
 
 fn to_poe2db_slug(name: &str) -> String {
     name.replace("(Weapon)", "")
-        .trim()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join("_")
@@ -65,7 +67,7 @@ fn strip_roman_tier(name: &str) -> Option<String> {
     let cleaned = name.replace("(Weapon)", "").trim().to_string();
     let mut parts: Vec<&str> = cleaned.split_whitespace().collect();
     if let Some(last) = parts.last() {
-        if matches!(*last, "II" | "III" | "IV" | "V") {
+        if matches!(*last, "I" | "II" | "III" | "IV" | "V") {
             parts.pop();
             if !parts.is_empty() {
                 return Some(parts.join(" "));
@@ -75,20 +77,99 @@ fn strip_roman_tier(name: &str) -> Option<String> {
     None
 }
 
-fn gem_match_tokens(gem_name: &str) -> Vec<String> {
-    let base = strip_roman_tier(gem_name).unwrap_or_else(|| gem_name.to_string());
-    base.to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| t.len() >= 3 && !matches!(*t, "the" | "and" | "for" | "skill" | "gem" | "support" | "weapon"))
-        .map(ToString::to_string)
-        .collect()
+fn extract_roman_tier(name: &str) -> Option<&'static str> {
+    let cleaned = name.replace("(Weapon)", "");
+    let last = cleaned.split_whitespace().last()?;
+    match last {
+        "I" => Some("I"),
+        "II" => Some("II"),
+        "III" => Some("III"),
+        "IV" => Some("IV"),
+        "V" => Some("V"),
+        _ => None,
+    }
 }
 
-fn score_icon_candidate(url: &str, gem_name: &str, is_og_or_gem_box: bool) -> i32 {
+/// Maps legacy / PoB2 gem display names to their current PoE 2 / poe2db.tw names.
+fn poe2db_gem_aliases(name: &str) -> Vec<String> {
+    let base = strip_roman_tier(name).unwrap_or_else(|| name.replace("(Weapon)", "").trim().to_string());
+    let tier = extract_roman_tier(name);
+    let lower = base.to_ascii_lowercase();
+
+    let renamed_bases: &[&str] = match lower.as_str() {
+        "magnified effect" => &["Magnified Area"],
+        "concentrated effect" => &["Concentrated Area"],
+        "arcane tempo" => &["Rapid Casting"],
+        "martial tempo" => &["Rapid Attacks"],
+        "inspiration" => &["Efficiency"],
+        "summon spectre" => &["Bind Spectre"],
+        "scattershot" => &["Multishot"],
+        "conduction" => &["Shock Conduction"],
+        "overcharge" => &["Overamplification"],
+        "primal armament" => &["Elemental Armament"],
+        "lightning infusion" => &["Lightning Attunement"],
+        "fire infusion" => &["Fire Attunement"],
+        "cold infusion" => &["Cold Attunement"],
+        "chaos infusion" => &["Chaos Attunement"],
+        "inevitable critical" => &["Inexorable Critical"],
+        _ => &[],
+    };
+
+    let mut out = Vec::new();
+    for renamed in renamed_bases {
+        if let Some(t) = tier {
+            out.push(format!("{renamed} {t}"));
+        }
+        out.push((*renamed).to_string());
+    }
+    out
+}
+
+fn build_poe2db_candidates(name: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push_unique = |label: String| {
+        let slug = to_poe2db_slug(&label);
+        if !slug.is_empty() && !out.iter().any(|(_, s)| s == &slug) {
+            out.push((label, slug));
+        }
+    };
+
+    push_unique(name.to_string());
+    if let Some(base) = strip_roman_tier(name) {
+        push_unique(base);
+    }
+    for alias in poe2db_gem_aliases(name) {
+        push_unique(alias);
+    }
+    out
+}
+
+fn gem_match_tokens(gem_names: &[&str]) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for gem_name in gem_names {
+        let base = strip_roman_tier(gem_name).unwrap_or_else(|| (*gem_name).to_string());
+        for t in base
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| {
+                t.len() >= 3
+                    && !matches!(
+                        *t,
+                        "the" | "and" | "for" | "skill" | "gem" | "support" | "weapon"
+                    )
+            })
+        {
+            if !tokens.iter().any(|existing| existing == t) {
+                tokens.push(t.to_string());
+            }
+        }
+    }
+    tokens
+}
+
+fn score_icon_candidate(url: &str, match_names: &[&str], is_og_or_gem_box: bool) -> i32 {
     let lower = url.to_ascii_lowercase();
     let filename = lower.rsplit('/').next().unwrap_or(&lower);
-    let tokens = gem_match_tokens(gem_name);
-    let compact_name: String = tokens.join("");
     let compact_file: String = filename
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -106,11 +187,21 @@ fn score_icon_candidate(url: &str, gem_name: &str, is_og_or_gem_box: bool) -> i3
     }
 
     // Strongly reward exact gem name / token matches inside the image filename.
-    if !compact_name.is_empty() && compact_file.contains(&compact_name) {
-        score += 120;
+    let mut best_name_bonus = 0i32;
+    for gem_name in match_names {
+        let tokens = gem_match_tokens(&[gem_name]);
+        let compact_name: String = tokens.join("");
+        let mut name_bonus = 0i32;
+        if !compact_name.is_empty() && compact_file.contains(&compact_name) {
+            name_bonus += 120;
+        }
+        let matched_tokens = tokens.iter().filter(|t| compact_file.contains(t.as_str())).count() as i32;
+        name_bonus += matched_tokens * 35;
+        if name_bonus > best_name_bonus {
+            best_name_bonus = name_bonus;
+        }
     }
-    let matched_tokens = tokens.iter().filter(|t| compact_file.contains(t.as_str())).count() as i32;
-    score += matched_tokens * 35;
+    score += best_name_bonus;
 
     // Penalize unrelated generic icon paths (like UI/navbar/placeholder icons).
     if lower.contains("/2dart/uiimages/") || lower.contains("favicon") || lower.contains("logo") {
@@ -128,13 +219,17 @@ fn score_icon_candidate(url: &str, gem_name: &str, is_og_or_gem_box: bool) -> i3
 /// Prioritizes `og:image`, the main item box (`<div class="icon">`), and filename-matched
 /// `Art/2DItems/Gems/*` URLs so we never pick unrelated navbar/generic `SkillIcons/*` images.
 pub fn extract_poe2db_icon_url_for_gem(html: &str, gem_name: &str) -> Option<String> {
+    extract_poe2db_icon_url_for_names(html, &[gem_name])
+}
+
+pub fn extract_poe2db_icon_url_for_names(html: &str, match_names: &[&str]) -> Option<String> {
     let mut best: Option<(i32, String)> = None;
 
     let mut consider = |url: &str, is_og_or_gem_box: bool| {
         if !url.starts_with("https://cdn.poe2db.tw/image/") {
             return;
         }
-        let s = score_icon_candidate(url, gem_name, is_og_or_gem_box);
+        let s = score_icon_candidate(url, match_names, is_og_or_gem_box);
         if s <= 0 {
             return;
         }
@@ -167,7 +262,7 @@ pub fn extract_poe2db_icon_url_for_gem(html: &str, gem_name: &str) -> Option<Str
     if let Ok(skill_re) = Regex::new(
         r#"https://cdn\.poe2db\.tw/image/Art/2DArt/SkillIcons/[A-Za-z0-9_/\-]+\.(?:webp|png)"#,
     ) {
-        let tokens = gem_match_tokens(gem_name);
+        let tokens = gem_match_tokens(match_names);
         for m in skill_re.find_iter(html) {
             let url = m.as_str();
             let filename_compact: String = url
@@ -188,16 +283,24 @@ pub fn extract_poe2db_icon_url_for_gem(html: &str, gem_name: &str) -> Option<Str
     best.map(|(_, url)| url)
 }
 
-fn build_http_client(user_agent: &str) -> Result<Client, reqwest::Error> {
-    Client::builder()
+static SHARED_ICON_CLIENT: OnceLock<Client> = OnceLock::new();
+
+fn get_http_client(user_agent: &str) -> Result<Client, reqwest::Error> {
+    if let Some(client) = SHARED_ICON_CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = Client::builder()
         .user_agent(user_agent)
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(5))
         .gzip(true)
-        .build()
+        .pool_max_idle_per_host(8)
+        .build()?;
+    let _ = SHARED_ICON_CLIENT.set(client.clone());
+    Ok(client)
 }
 
-/// Resolves a batch of PoE 2 gem names to `data:` image URLs, reading from disk cache first
-/// and lazily fetching missing icons from `poe2db.tw` / `cdn.poe2db.tw` (Zero-Ban, public CDN).
+/// Resolves a batch of PoE 2 gem names to `poe2icon://` local icon URLs, reading from disk cache
+/// first and lazily fetching missing icons concurrently from `poe2db.tw` / `cdn.poe2db.tw`.
 pub async fn resolve_gem_icons_batch(
     gem_names: Vec<String>,
     user_agent: &str,
@@ -217,12 +320,12 @@ pub async fn resolve_gem_icons_batch(
         if key.is_empty() {
             continue;
         }
-        if let Some(data_url) = read_cached_icon_data_url(&cache_dir, &key) {
-            result.insert(trimmed.to_string(), data_url);
-        } else if !is_negative_cache_fresh(&cache_dir, &key) {
-            if !missing.iter().any(|(_, k)| k == &key) {
-                missing.push((trimmed.to_string(), key));
-            }
+        if let Some(icon_url) = cached_icon_url(&cache_dir, &key) {
+            result.insert(trimmed.to_string(), icon_url);
+        } else if !is_negative_cache_fresh(&cache_dir, &key)
+            && !missing.iter().any(|(_, k)| k == &key)
+        {
+            missing.push((trimmed.to_string(), key));
         }
     }
 
@@ -230,75 +333,99 @@ pub async fn resolve_gem_icons_batch(
         return result;
     }
 
-    let Ok(client) = build_http_client(user_agent) else {
+    let Ok(client) = get_http_client(user_agent) else {
         return result;
     };
 
+    let semaphore = Arc::new(Semaphore::new(6));
+    let mut join_set = JoinSet::new();
+
+    let ua_owned = user_agent.to_string();
     for (name, key) in missing.into_iter().take(24) {
-        let mut slug_candidates = vec![to_poe2db_slug(&name)];
-        if let Some(base) = strip_roman_tier(&name) {
-            let base_slug = to_poe2db_slug(&base);
-            if !slug_candidates.contains(&base_slug) {
-                slug_candidates.push(base_slug);
-            }
-        }
+        let sem = Arc::clone(&semaphore);
+        let client = client.clone();
+        let cache_dir = cache_dir.clone();
+        let ua = ua_owned.clone();
 
-        let mut found_url: Option<String> = None;
-        for slug in slug_candidates {
-            if slug.is_empty() {
-                continue;
-            }
-            let page_url = format!("https://poe2db.tw/us/{}", urlencoding::encode(&slug));
-            let Ok(resp) = client.get(&page_url).send().await else {
-                continue;
+        join_set.spawn(async move {
+            let Ok(_permit) = sem.acquire_owned().await else {
+                return None;
             };
-            if !resp.status().is_success() {
-                continue;
+
+            let slug_candidates = build_poe2db_candidates(&name);
+            let mut found_url: Option<String> = None;
+
+            for (candidate_label, slug) in slug_candidates {
+                let page_url = format!("https://poe2db.tw/us/{}", urlencoding::encode(&slug));
+                let Ok(resp) = client
+                    .get(&page_url)
+                    .header(reqwest::header::USER_AGENT, &ua)
+                    .send()
+                    .await
+                else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                let Ok(html) = resp.text().await else {
+                    continue;
+                };
+                let match_names = [name.as_str(), candidate_label.as_str()];
+                if let Some(url) = extract_poe2db_icon_url_for_names(&html, &match_names) {
+                    found_url = Some(url);
+                    break;
+                }
             }
-            let Ok(html) = resp.text().await else {
-                continue;
+
+            let Some(icon_url) = found_url else {
+                mark_negative_cache(&cache_dir, &key);
+                return None;
             };
-            if let Some(url) = extract_poe2db_icon_url_for_gem(&html, &name) {
-                found_url = Some(url);
-                break;
+
+            let Ok(img_resp) = client
+                .get(&icon_url)
+                .header(reqwest::header::USER_AGENT, &ua)
+                .send()
+                .await
+            else {
+                return None;
+            };
+            if !img_resp.status().is_success() {
+                mark_negative_cache(&cache_dir, &key);
+                return None;
             }
+            let Ok(bytes) = img_resp.bytes().await else {
+                return None;
+            };
+            if bytes.is_empty() || bytes.len() >= 512_000 {
+                mark_negative_cache(&cache_dir, &key);
+                return None;
+            }
+
+            let lower_url = icon_url.to_ascii_lowercase();
+            let ext = if lower_url.ends_with(".png") {
+                "png"
+            } else if lower_url.ends_with(".jpg") || lower_url.ends_with(".jpeg") {
+                "jpg"
+            } else {
+                "webp"
+            };
+
+            let filename = format!("{key}.{ext}");
+            let target = cache_dir.join(&filename);
+            if std::fs::write(&target, &bytes).is_ok() {
+                Some((name, build_icon_url("gem", &filename)))
+            } else {
+                None
+            }
+        });
+    }
+
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok(Some((name, icon_url))) = joined {
+            result.insert(name, icon_url);
         }
-
-        let Some(icon_url) = found_url else {
-            mark_negative_cache(&cache_dir, &key);
-            continue;
-        };
-
-        let Ok(img_resp) = client.get(&icon_url).send().await else {
-            continue;
-        };
-        if !img_resp.status().is_success() {
-            mark_negative_cache(&cache_dir, &key);
-            continue;
-        }
-        let Ok(bytes) = img_resp.bytes().await else {
-            continue;
-        };
-        if bytes.is_empty() || bytes.len() >= 512_000 {
-            mark_negative_cache(&cache_dir, &key);
-            continue;
-        }
-
-        let (ext, mime) = if icon_url.ends_with(".png") {
-            ("png", "image/png")
-        } else if icon_url.ends_with(".jpg") || icon_url.ends_with(".jpeg") {
-            ("jpg", "image/jpeg")
-        } else {
-            ("webp", "image/webp")
-        };
-
-        let target = cache_dir.join(format!("{key}.{ext}"));
-        let _ = std::fs::write(&target, &bytes);
-        result.insert(
-            name,
-            format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&bytes)),
-        );
-        tokio::time::sleep(Duration::from_millis(80)).await;
     }
 
     result
@@ -335,5 +462,33 @@ mod tests {
             extract_poe2db_icon_url_for_gem(html, "Unearth").as_deref(),
             Some("https://cdn.poe2db.tw/image/Art/2DItems/Gems/New/WitchUnearthSkillGem.webp")
         );
+    }
+
+    #[test]
+    fn resolves_renamed_poe2_gem_aliases() {
+        let cases = [
+            ("Magnified Effect II", "Magnified_Area_II"),
+            ("Concentrated Effect", "Concentrated_Area"),
+            ("Arcane Tempo II", "Rapid_Casting_II"),
+            ("Martial Tempo", "Rapid_Attacks"),
+            ("Inspiration II", "Efficiency_II"),
+            ("Summon Spectre", "Bind_Spectre"),
+            ("Scattershot II", "Multishot_II"),
+            ("Conduction", "Shock_Conduction"),
+            ("Overcharge", "Overamplification"),
+            ("Primal Armament", "Elemental_Armament"),
+            ("Lightning Infusion", "Lightning_Attunement"),
+            ("Fire Infusion", "Fire_Attunement"),
+            ("Cold Infusion", "Cold_Attunement"),
+            ("Chaos Infusion", "Chaos_Attunement"),
+            ("Inevitable Critical I", "Inexorable_Critical_I"),
+        ];
+        for (legacy_name, expected_slug) in cases {
+            let candidates = build_poe2db_candidates(legacy_name);
+            assert!(
+                candidates.iter().any(|(_, s)| s == expected_slug),
+                "expected {legacy_name} to include {expected_slug}, got {candidates:?}"
+            );
+        }
     }
 }

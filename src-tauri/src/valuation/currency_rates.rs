@@ -138,6 +138,26 @@ impl CurrencyRates {
         Some(((amount * mult) * 100.0).round() / 100.0)
     }
 
+    /// Exact lowercase lookup for the 13 base PoE 2 currencies (NEVER substring `.contains()`).
+    pub fn price_by_exact_name(&self, name: &str) -> Option<f64> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "exalted orb" => Some(1.0),
+            "divine orb" => Some(self.divine_to_exalted),
+            "chaos orb" => Some(self.chaos_to_exalted),
+            "regal orb" => Some(self.regal_to_exalted),
+            "orb of alchemy" => Some(self.alchemy_to_exalted),
+            "vaal orb" => Some(self.vaal_to_exalted),
+            "orb of chance" => Some(self.chance_to_exalted),
+            "orb of augmentation" => Some(self.aug_to_exalted),
+            "orb of transmutation" => Some(self.transmute_to_exalted),
+            "orb of annulment" => Some(self.annul_to_exalted),
+            "artificer's orb" => Some(self.artificer_to_exalted),
+            "gemcutter's prism" => Some(self.gcp_to_exalted),
+            "mirror of kalandra" => Some(self.mirror_to_exalted),
+            _ => None,
+        }
+    }
+
     /// Formats an Exalted-equivalent value cleanly into Exalted or Divine display text.
     pub fn format_exalted(&self, exalted: f64) -> String {
         if self.divine_to_exalted > 0.0 && exalted >= self.divine_to_exalted {
@@ -157,7 +177,11 @@ impl CurrencyRates {
     }
 
     /// Optional public economy sync via POE2 Scout (public JSON endpoint, honest User-Agent, zero cookies).
-    pub async fn fetch_from_poe2scout(http: &Client, league: &str) -> Result<Self, String> {
+    pub async fn fetch_from_poe2scout(
+        http: &Client,
+        league: &str,
+        user_agent: Option<&str>,
+    ) -> Result<Self, String> {
         let league_enc = urlencoding::encode(league.trim());
         let candidate_urls = [
             format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Currency"),
@@ -168,7 +192,11 @@ impl CurrencyRates {
         let mut parsed_body: Option<(serde_json::Value, String)> = None;
 
         for url in &candidate_urls {
-            let resp = match http.get(url).header("Accept", "application/json").send().await {
+            let mut req = http.get(url).header("Accept", "application/json");
+            if let Some(ua) = user_agent {
+                req = req.header(reqwest::header::USER_AGENT, ua);
+            }
+            let resp = match req.send().await {
                 Ok(r) => r,
                 Err(e) => {
                     last_err = format!("Failed to reach {url}: {e}");
@@ -492,5 +520,17 @@ mod tests {
         assert_eq!(rates.to_exalted(2.0, "annul"), Some(29.0));
         assert_eq!(rates.to_exalted(2.0, "artificer"), Some(1.5));
         assert_eq!(rates.to_exalted(2.0, "gcp"), Some(7.0));
+    }
+
+    #[test]
+    fn price_by_exact_name_rejects_tiered_currency_substrings() {
+        let rates = CurrencyRates::default();
+        assert_eq!(rates.price_by_exact_name("Exalted Orb"), Some(1.0));
+        assert_eq!(rates.price_by_exact_name("exalted orb"), Some(1.0));
+        assert_eq!(rates.price_by_exact_name("Mirror of Kalandra"), Some(rates.mirror_to_exalted));
+        assert_eq!(rates.price_by_exact_name("Perfect Exalted Orb"), None);
+        assert_eq!(rates.price_by_exact_name("Greater Exalted Orb"), None);
+        assert_eq!(rates.price_by_exact_name("Greater Regal Orb"), None);
+        assert_eq!(rates.price_by_exact_name("Perfect Chaos Orb"), None);
     }
 }

@@ -28,6 +28,7 @@ export interface StashQueueProgress {
 
 interface UseStashQueueOptions {
   league: string;
+  accountName?: string;
   result: StashValuationResponse | null;
   selectedTab: string;
   livePrices: Record<string, PriceEstimate>;
@@ -37,6 +38,7 @@ interface UseStashQueueOptions {
 
 export function useStashQueue({
   league,
+  accountName,
   result,
   selectedTab,
   livePrices,
@@ -109,12 +111,14 @@ export function useStashQueue({
         item: entry.parsedItem,
         league,
         statusOption: "securable",
-        fetchLimit: 10,
+        excludeSellerAccount: accountName?.trim() || null,
       });
       let res = await api.searchTradePrice(req);
       onRateLimitUpdate?.(res.rateLimit);
       if (
-        !res.priceEstimate &&
+        (res.total <= 1 ||
+          !res.priceEstimate ||
+          (res.priceEstimate.uniqueSellers ?? 0) <= 1) &&
         res.rateLimit.status !== "circuit_open" &&
         canAutoBroadenRequest(req)
       ) {
@@ -192,7 +196,7 @@ export function useStashQueue({
         item: entry.parsedItem,
         league,
         statusOption: "securable",
-        fetchLimit: 10,
+        excludeSellerAccount: accountName?.trim() || null,
       });
 
       let priced = false;
@@ -201,7 +205,9 @@ export function useStashQueue({
           let res = await api.searchTradePrice(req);
           onRateLimitUpdate?.(res.rateLimit);
           if (
-            !res.priceEstimate &&
+            (res.total <= 1 ||
+              !res.priceEstimate ||
+              (res.priceEstimate.uniqueSellers ?? 0) <= 1) &&
             res.rateLimit.status !== "circuit_open" &&
             canAutoBroadenRequest(req)
           ) {

@@ -1,3 +1,5 @@
+#![allow(clippy::if_same_then_else)]
+
 use crate::parser::{ParsedItem, ParsedModifier};
 
 pub(super) fn is_local_weapon_damage_mod(m: &ParsedModifier) -> bool {

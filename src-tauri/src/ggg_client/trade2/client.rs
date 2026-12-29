@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use super::listing_parser::parse_listing;
 use super::models::{
@@ -27,12 +27,15 @@ use crate::valuation::{
 
 pub struct Trade2Client {
     http: Client,
+    user_agent: Arc<RwLock<String>>,
     cache_dir: PathBuf,
     rate_limiter: Arc<RwLock<DynamicRateLimiter>>,
     stat_dict: Arc<RwLock<StatDictionary>>,
     leagues: Arc<RwLock<Vec<TradeLeague>>>,
     currency_rates: Arc<RwLock<CurrencyRates>>,
     economy_snapshot: Arc<RwLock<Option<EconomySnapshot>>>,
+    economy_refresh_lock: Arc<Mutex<Option<Instant>>>,
+    anon_pseudo_rejected_at: Arc<RwLock<Option<Instant>>>,
     search_cache: Arc<RwLock<HashMap<String, CachedSearch>>>,
     stash_cache: Arc<RwLock<HashMap<String, CachedStashScan>>>,
     search_cache_ttl: Duration,
@@ -51,16 +54,30 @@ impl Trade2Client {
 
         Ok(Self {
             http,
+            user_agent: Arc::new(RwLock::new(user_agent.to_string())),
             cache_dir,
             rate_limiter: Arc::new(RwLock::new(DynamicRateLimiter::default())),
             stat_dict: Arc::new(RwLock::new(StatDictionary::default())),
             leagues: Arc::new(RwLock::new(Self::default_leagues())),
             currency_rates: Arc::new(RwLock::new(rates)),
             economy_snapshot: Arc::new(RwLock::new(None)),
+            economy_refresh_lock: Arc::new(Mutex::new(None)),
+            anon_pseudo_rejected_at: Arc::new(RwLock::new(None)),
             search_cache: Arc::new(RwLock::new(HashMap::new())),
             stash_cache: Arc::new(RwLock::new(HashMap::new())),
             search_cache_ttl: Duration::from_secs(300),
         })
+    }
+
+    pub async fn set_user_agent(&self, ua: String) {
+        let trimmed = ua.trim();
+        if !trimmed.is_empty() {
+            *self.user_agent.write().await = trimmed.to_string();
+        }
+    }
+
+    async fn current_user_agent(&self) -> String {
+        self.user_agent.read().await.clone()
     }
 
     pub async fn get_currency_rates(&self) -> CurrencyRates {
@@ -116,7 +133,8 @@ impl Trade2Client {
     }
 
     pub async fn refresh_currency_rates(&self, league: &str) -> Result<CurrencyRates, String> {
-        let fetched = CurrencyRates::fetch_from_poe2scout(&self.http, league).await?;
+        let ua = self.current_user_agent().await;
+        let fetched = CurrencyRates::fetch_from_poe2scout(&self.http, league, Some(&ua)).await?;
         let _ = fetched.save_to_dir(&self.cache_dir);
         *self.currency_rates.write().await = fetched.clone();
         self.search_cache.write().await.clear();
@@ -206,7 +224,23 @@ impl Trade2Client {
     async fn fetch_leagues_online(&self) -> Result<Vec<TradeLeague>, TradeError> {
         self.acquire_slot(EndpointKind::Data).await?;
         let url = format!("{TRADE2_BASE}/data/leagues");
-        let resp = self.http.get(url).send().await?;
+        let ua = self.current_user_agent().await;
+        let resp = match self
+            .http
+            .get(url)
+            .header(reqwest::header::USER_AGENT, ua)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.rate_limiter
+                    .write()
+                    .await
+                    .mark_request_finished_for(EndpointKind::Data);
+                return Err(e.into());
+            }
+        };
         let status = resp.status().as_u16();
         self.rate_limiter
             .write()
@@ -232,7 +266,23 @@ impl Trade2Client {
     async fn fetch_stats_online(&self) -> Result<Vec<TradeStatCategory>, TradeError> {
         self.acquire_slot(EndpointKind::Data).await?;
         let url = format!("{TRADE2_BASE}/data/stats");
-        let resp = self.http.get(url).send().await?;
+        let ua = self.current_user_agent().await;
+        let resp = match self
+            .http
+            .get(url)
+            .header(reqwest::header::USER_AGENT, ua)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.rate_limiter
+                    .write()
+                    .await
+                    .mark_request_finished_for(EndpointKind::Data);
+                return Err(e.into());
+            }
+        };
         let status = resp.status().as_u16();
         self.rate_limiter
             .write()
@@ -260,7 +310,7 @@ impl Trade2Client {
                 if let Some(spacing) = rl.spacing_wait() {
                     spacing
                 } else {
-                    rl.mark_request_started();
+                    rl.mark_request_started_for(kind);
                     return Ok(());
                 }
             };
@@ -290,14 +340,50 @@ impl Trade2Client {
         let league_enc = urlencoding::encode(req.league.trim());
 
         // Adaptive per-query complexity handling: always start at Level 0 (clean `and`,
-        // max 3 stats) so a single complex item never downgrades subsequent simpler queries.
+        // max 3 stats) unless GGG recently rejected `pseudo.*` on anonymous searches (10 min TTL).
         // Escalate 0 -> 1 -> 2 -> 3 only if GGG answers HTTP 400 "Query is too complex".
-        let mut level: u8 = 0;
+        let has_pseudo_in_req = req
+            .filters
+            .iter()
+            .any(|f| super::query_builder::is_pseudo_stat(&f.stat_id))
+            || req.extra_stat_groups.iter().any(|g| {
+                g.filters
+                    .iter()
+                    .any(|f| super::query_builder::is_pseudo_stat(&f.stat_id))
+            });
+        let pseudo_cooldown_active = if has_pseudo_in_req {
+            self.anon_pseudo_rejected_at
+                .read()
+                .await
+                .map(|ts| ts.elapsed() < Duration::from_secs(600))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        let mut level: u8 = if pseudo_cooldown_active { 1 } else { 0 };
         let (search_resp, dropped_filters) = loop {
             let (payload, dropped_filters) = build_trade_payload_at_level(&req, level);
+            let payload_has_pseudo = payload.to_string().contains("\"pseudo.");
             self.acquire_slot(EndpointKind::Search).await?;
             let search_url = format!("{TRADE2_BASE}/search/poe2/{league_enc}");
-            let resp = self.http.post(search_url).json(&payload).send().await?;
+            let ua = self.current_user_agent().await;
+            let resp = match self
+                .http
+                .post(search_url)
+                .header(reqwest::header::USER_AGENT, ua)
+                .json(&payload)
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    self.rate_limiter
+                        .write()
+                        .await
+                        .mark_request_finished_for(EndpointKind::Search);
+                    return Err(e.into());
+                }
+            };
             let status = resp.status().as_u16();
             let headers = resp.headers().clone();
 
@@ -310,7 +396,11 @@ impl Trade2Client {
             }
 
             let body = resp.text().await.unwrap_or_default();
-            let will_escalate = is_query_too_complex(status, &body) && level < 3;
+            let too_complex = is_query_too_complex(status, &body);
+            if too_complex && level == 0 && payload_has_pseudo {
+                *self.anon_pseudo_rejected_at.write().await = Some(Instant::now());
+            }
+            let will_escalate = too_complex && level < 3;
             self.rate_limiter
                 .write()
                 .await
@@ -348,7 +438,26 @@ impl Trade2Client {
                 chunk.join(","),
                 urlencoding::encode(&search_data.id)
             );
-            let fetch_resp = self.http.get(fetch_url).send().await?;
+            let ua = self.current_user_agent().await;
+            let fetch_resp = match self
+                .http
+                .get(fetch_url)
+                .header(reqwest::header::USER_AGENT, ua)
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    self.rate_limiter
+                        .write()
+                        .await
+                        .mark_request_finished_for(EndpointKind::Fetch);
+                    if !listings.is_empty() {
+                        break;
+                    }
+                    return Err(e.into());
+                }
+            };
             let fetch_status = fetch_resp.status().as_u16();
             self.rate_limiter
                 .write()
@@ -368,6 +477,13 @@ impl Trade2Client {
 
             let fetch_data: FetchApiResponse = fetch_resp.json().await?;
             listings.extend(fetch_data.result.into_iter().filter_map(parse_listing));
+        }
+
+        if let Some(ref acct) = req.exclude_seller_account {
+            let trimmed = acct.trim();
+            if !trimmed.is_empty() {
+                listings.retain(|l| !l.seller_account.eq_ignore_ascii_case(trimmed));
+            }
         }
 
         if let Some(ref profile) = req.local_scoring {
@@ -438,6 +554,8 @@ impl Trade2Client {
             min_evasion: None,
             min_energy_shield: None,
             corrupted: Some(true),
+            identified: None,
+            exclude_seller_account: None,
             status_option,
             min_price_divine: Some(1.0),
             sort_price_desc: true,
@@ -514,7 +632,24 @@ impl Trade2Client {
         let league_enc = urlencoding::encode(&league_trimmed);
         self.acquire_slot(EndpointKind::Search).await?;
         let search_url = format!("{TRADE2_BASE}/search/poe2/{league_enc}");
-        let search_resp = self.http.post(search_url).json(&payload).send().await?;
+        let ua = self.current_user_agent().await;
+        let search_resp = match self
+            .http
+            .post(search_url)
+            .header(reqwest::header::USER_AGENT, ua)
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.rate_limiter
+                    .write()
+                    .await
+                    .mark_request_finished_for(EndpointKind::Search);
+                return Err(e.into());
+            }
+        };
         let search_status = search_resp.status().as_u16();
         self.rate_limiter
             .write()
@@ -553,7 +688,26 @@ impl Trade2Client {
                 chunk.join(","),
                 urlencoding::encode(&search_data.id)
             );
-            let fetch_resp = self.http.get(fetch_url).send().await?;
+            let ua = self.current_user_agent().await;
+            let fetch_resp = match self
+                .http
+                .get(fetch_url)
+                .header(reqwest::header::USER_AGENT, ua)
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    self.rate_limiter
+                        .write()
+                        .await
+                        .mark_request_finished_for(EndpointKind::Fetch);
+                    if !raw_entries.is_empty() {
+                        break;
+                    }
+                    return Err(e.into());
+                }
+            };
             let fetch_status = fetch_resp.status().as_u16();
             self.rate_limiter
                 .write()
@@ -578,18 +732,8 @@ impl Trade2Client {
             }
         }
 
-        // Load or refresh cached public EconomySnapshot (60 min TTL) for 0-query bulk valuation.
-        let mut snapshot = EconomySnapshot::load_from_dir(&self.cache_dir, &league_trimmed);
-        if !snapshot.is_fresh(3600) {
-            let fetched = EconomySnapshot::fetch_from_poe2scout(&self.http, &league_trimmed).await;
-            if !fetched.unit_prices_exalted.is_empty() {
-                let _ = fetched.save_to_dir(&self.cache_dir);
-                snapshot = fetched;
-            }
-        }
-        if !snapshot.unit_prices_exalted.is_empty() {
-            *self.economy_snapshot.write().await = Some(snapshot.clone());
-        }
+        // Load or refresh cached public EconomySnapshot (60 min TTL, coalesced).
+        let snapshot = self.load_or_refresh_economy_snapshot(&league_trimmed, 3600).await;
 
         let rates = self.currency_rates.read().await.clone();
         let rl_snap = self.rate_limit_snapshot().await;
@@ -615,6 +759,95 @@ impl Trade2Client {
         Ok(response)
     }
 
+    /// Coalesced economy snapshot loader with a 5-minute negative-cache cooldown on failed fetches.
+    async fn load_or_refresh_economy_snapshot(
+        &self,
+        league_trimmed: &str,
+        max_age_secs: i64,
+    ) -> EconomySnapshot {
+        {
+            let guard = self.economy_snapshot.read().await;
+            if let Some(ref snap) = *guard {
+                if snap.league.eq_ignore_ascii_case(league_trimmed) && snap.is_fresh(max_age_secs) {
+                    return snap.clone();
+                }
+            }
+        }
+
+        let disk = EconomySnapshot::load_from_dir(&self.cache_dir, league_trimmed);
+        if disk.is_fresh(max_age_secs) {
+            *self.economy_snapshot.write().await = Some(disk.clone());
+            return disk;
+        }
+
+        let mut last_fail = self.economy_refresh_lock.lock().await;
+        // Re-check memory after acquiring lock in case another caller just refreshed it.
+        {
+            let guard = self.economy_snapshot.read().await;
+            if let Some(ref snap) = *guard {
+                if snap.league.eq_ignore_ascii_case(league_trimmed) && snap.is_fresh(max_age_secs) {
+                    return snap.clone();
+                }
+            }
+        }
+        // Negative-cache cooldown (5 min) on failed/empty poe2scout fetches
+        if let Some(ts) = *last_fail {
+            if ts.elapsed() < Duration::from_secs(300) {
+                return disk;
+            }
+        }
+
+        let ua = self.current_user_agent().await;
+        let fetched =
+            EconomySnapshot::fetch_from_poe2scout(&self.http, league_trimmed, Some(&ua)).await;
+        if !fetched.unit_prices_exalted.is_empty() {
+            *last_fail = None;
+            let _ = fetched.save_to_dir(&self.cache_dir);
+            *self.economy_snapshot.write().await = Some(fetched.clone());
+            self.sync_currency_rates_from_snapshot(&fetched).await;
+            fetched
+        } else {
+            *last_fail = Some(Instant::now());
+            disk
+        }
+    }
+
+    async fn sync_currency_rates_from_snapshot(&self, fetched: &EconomySnapshot) {
+        let mut rates = self.currency_rates.write().await;
+        if rates.source == "manual" {
+            return;
+        }
+        let mut updated = false;
+        type RateSetter = fn(&mut CurrencyRates, f64);
+        let mappings: &[(&str, RateSetter)] = &[
+            ("divine orb", |r, v| r.divine_to_exalted = v),
+            ("chaos orb", |r, v| r.chaos_to_exalted = v),
+            ("regal orb", |r, v| r.regal_to_exalted = v),
+            ("orb of alchemy", |r, v| r.alchemy_to_exalted = v),
+            ("vaal orb", |r, v| r.vaal_to_exalted = v),
+            ("orb of chance", |r, v| r.chance_to_exalted = v),
+            ("orb of augmentation", |r, v| r.aug_to_exalted = v),
+            ("orb of transmutation", |r, v| r.transmute_to_exalted = v),
+            ("mirror of kalandra", |r, v| r.mirror_to_exalted = v),
+            ("orb of annulment", |r, v| r.annul_to_exalted = v),
+            ("artificer's orb", |r, v| r.artificer_to_exalted = v),
+            ("gemcutter's prism", |r, v| r.gcp_to_exalted = v),
+        ];
+        for (name, setter) in mappings {
+            if let Some(p) = fetched.lookup_price(name) {
+                if p.is_finite() && p > 0.0 {
+                    setter(&mut rates, p);
+                    updated = true;
+                }
+            }
+        }
+        if updated {
+            rates.updated_at = fetched.updated_at.clone().or_else(|| Some(chrono::Utc::now().to_rfc3339()));
+            rates.source = format!("poe2scout ({})", fetched.league.trim());
+            let _ = rates.save_to_dir(&self.cache_dir);
+        }
+    }
+
     /// Instant 0-GGG-query economy lookup using cached poe2scout snapshot and CurrencyRates.
     pub async fn lookup_economy_price(
         &self,
@@ -627,44 +860,14 @@ impl Trade2Client {
             return None;
         }
 
-        let mut snapshot = EconomySnapshot::load_from_dir(&self.cache_dir, league_trimmed);
-        if !snapshot.is_fresh(3600) {
-            let fetched = EconomySnapshot::fetch_from_poe2scout(&self.http, league_trimmed).await;
-            if !fetched.unit_prices_exalted.is_empty() {
-                let _ = fetched.save_to_dir(&self.cache_dir);
-                snapshot = fetched;
-            }
-        }
-        if !snapshot.unit_prices_exalted.is_empty() {
-            *self.economy_snapshot.write().await = Some(snapshot.clone());
-        }
-
+        let snapshot = self.load_or_refresh_economy_snapshot(league_trimmed, 3600).await;
         let rates = self.currency_rates.read().await.clone();
-
-        let fallback_currency_price = |name: &str| -> Option<f64> {
-            match name.trim().to_ascii_lowercase().as_str() {
-                "exalted orb" => Some(1.0),
-                "divine orb" => Some(rates.divine_to_exalted),
-                "chaos orb" => Some(rates.chaos_to_exalted),
-                "regal orb" => Some(rates.regal_to_exalted),
-                "orb of alchemy" => Some(rates.alchemy_to_exalted),
-                "vaal orb" => Some(rates.vaal_to_exalted),
-                "orb of chance" => Some(rates.chance_to_exalted),
-                "orb of augmentation" => Some(rates.aug_to_exalted),
-                "orb of transmutation" => Some(rates.transmute_to_exalted),
-                "orb of annulment" => Some(rates.annul_to_exalted),
-                "artificer's orb" => Some(rates.artificer_to_exalted),
-                "gemcutter's prism" => Some(rates.gcp_to_exalted),
-                "mirror of kalandra" => Some(rates.mirror_to_exalted),
-                _ => None,
-            }
-        };
 
         let unit_exalted = snapshot
             .lookup_price(base_type)
             .or_else(|| snapshot.lookup_price(item_name))
-            .or_else(|| fallback_currency_price(base_type))
-            .or_else(|| fallback_currency_price(item_name))?;
+            .or_else(|| rates.price_by_exact_name(base_type))
+            .or_else(|| rates.price_by_exact_name(item_name))?;
 
         if !unit_exalted.is_finite() || unit_exalted <= 0.0 {
             return None;
@@ -700,14 +903,21 @@ impl Trade2Client {
         if league_trimmed.is_empty() {
             return Err("League name is empty.".to_string());
         }
-        let fetched = EconomySnapshot::fetch_from_poe2scout(&self.http, league_trimmed).await;
+        let mut last_fail = self.economy_refresh_lock.lock().await;
+        let ua = self.current_user_agent().await;
+        let fetched =
+            EconomySnapshot::fetch_from_poe2scout(&self.http, league_trimmed, Some(&ua)).await;
         if fetched.unit_prices_exalted.is_empty() {
+            *last_fail = Some(Instant::now());
             return Err(format!(
                 "Could not fetch crafting economy prices for league `{league_trimmed}` from poe2scout."
             ));
         }
+        *last_fail = None;
         let _ = fetched.save_to_dir(&self.cache_dir);
         *self.economy_snapshot.write().await = Some(fetched.clone());
+        self.sync_currency_rates_from_snapshot(&fetched).await;
+        self.search_cache.write().await.clear();
         Ok(fetched)
     }
 }

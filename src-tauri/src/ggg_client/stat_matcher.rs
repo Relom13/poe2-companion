@@ -66,7 +66,7 @@ impl StatDictionary {
         } else {
             format!("{key} (local)")
         };
-        let prefer_local = is_local_equipment_class(item_class) && is_local_eligible_stat(&key);
+        let prefer_local = is_local_eligible_stat_for_class(&key, item_class);
         let candidate_keys: [String; 2] = if prefer_local {
             [local_key, key]
         } else {
@@ -98,11 +98,24 @@ impl StatDictionary {
     pub fn lookup_pseudo(&self, needle_substr: &str) -> Option<&TradeStatEntry> {
         let needle = needle_substr.to_ascii_lowercase();
         let bucket = self.by_type.get("pseudo")?;
-        // Prefer exact substring match on canonical template
-        bucket
+        let canonical_keys = [
+            needle.clone(),
+            format!("+#% {needle}"),
+            format!("#% {needle}"),
+            format!("+# {needle}"),
+            format!("#{needle}"),
+        ];
+        for cand in &canonical_keys {
+            if let Some(entry) = bucket.get(cand) {
+                return Some(entry);
+            }
+        }
+        let mut matches: Vec<(&String, &TradeStatEntry)> = bucket
             .iter()
-            .find(|(k, _)| k.contains(&needle))
-            .map(|(_, entry)| entry)
+            .filter(|(k, _)| k.contains(&needle))
+            .collect();
+        matches.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+        matches.first().map(|(_, entry)| *entry)
     }
 
     pub fn enrich_item(&self, item: &mut ParsedItem) {
@@ -119,9 +132,9 @@ impl StatDictionary {
     }
 }
 
-fn is_local_equipment_class(item_class: &str) -> bool {
+fn is_weapon_class(item_class: &str) -> bool {
     let lower = item_class.to_ascii_lowercase();
-    const LOCAL_CLASSES: &[&str] = &[
+    const WEAPON_CLASSES: &[&str] = &[
         "bow",
         "crossbow",
         "quartersta",
@@ -137,6 +150,13 @@ fn is_local_equipment_class(item_class: &str) -> bool {
         "flail",
         "claw",
         "dagger",
+    ];
+    WEAPON_CLASSES.iter().any(|c| lower.contains(c))
+}
+
+fn is_armour_or_offhand_class(item_class: &str) -> bool {
+    let lower = item_class.to_ascii_lowercase();
+    const ARMOUR_CLASSES: &[&str] = &[
         "helmet",
         "body armour",
         "glove",
@@ -146,31 +166,40 @@ fn is_local_equipment_class(item_class: &str) -> bool {
         "foci",
         "focus",
     ];
-    LOCAL_CLASSES.iter().any(|c| lower.contains(c))
+    ARMOUR_CLASSES.iter().any(|c| lower.contains(c))
 }
 
-fn is_local_eligible_stat(key: &str) -> bool {
+fn is_local_eligible_stat_for_class(key: &str, item_class: &str) -> bool {
     let no_plus = key.to_ascii_lowercase().replace("+#", "#");
-    let is_flat_local_dmg = no_plus.starts_with("adds # to # ")
-        && no_plus.ends_with(" damage")
-        && !no_plus.contains("to attacks")
-        && !no_plus.contains("to spells");
-    if is_flat_local_dmg {
-        return true;
+    if is_weapon_class(item_class) {
+        let is_flat_local_dmg = no_plus.starts_with("adds # to # ")
+            && no_plus.ends_with(" damage")
+            && !no_plus.contains("to attacks")
+            && !no_plus.contains("to spells");
+        if is_flat_local_dmg {
+            return true;
+        }
+        return matches!(
+            no_plus.as_str(),
+            "#% increased physical damage"
+                | "#% increased attack speed"
+                | "#% to critical hit chance"
+                | "# to accuracy rating"
+        );
     }
-    matches!(
-        no_plus.as_str(),
-        "#% increased physical damage"
-            | "#% increased attack speed"
-            | "#% to critical hit chance"
-            | "#% increased armour"
-            | "#% increased evasion"
-            | "#% increased energy shield"
-            | "# to armour"
-            | "# to evasion rating"
-            | "# to maximum energy shield"
-            | "# to accuracy rating"
-    )
+    if is_armour_or_offhand_class(item_class) {
+        return matches!(
+            no_plus.as_str(),
+            "#% increased armour"
+                | "#% increased evasion"
+                | "#% increased energy shield"
+                | "# to armour"
+                | "# to evasion rating"
+                | "# to maximum energy shield"
+                | "#% increased block chance"
+        );
+    }
+    false
 }
 
 fn canonical_template(input: &str) -> String {
@@ -248,5 +277,113 @@ mod tests {
             .lookup_for_item(&ModifierKind::Suffix, "#% increased Attack Speed", "Rings")
             .expect("ring should resolve global attack speed");
         assert_eq!(ring.id, "explicit.stat_global_ias");
+    }
+
+    #[test]
+    fn gloves_and_helmets_resolve_global_weapon_stats_and_local_defences() {
+        let cats = vec![TradeStatCategory {
+            id: "explicit".to_string(),
+            label: "Explicit".to_string(),
+            entries: vec![
+                TradeStatEntry {
+                    id: "explicit.global_ias".to_string(),
+                    text: "#% increased Attack Speed".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.local_ias".to_string(),
+                    text: "#% increased Attack Speed (Local)".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.global_acc".to_string(),
+                    text: "+# to Accuracy Rating".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.local_acc".to_string(),
+                    text: "+# to Accuracy Rating (Local)".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.global_crit".to_string(),
+                    text: "#% to Critical Hit Chance".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.local_crit".to_string(),
+                    text: "#% to Critical Hit Chance (Local)".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.global_es".to_string(),
+                    text: "+# to maximum Energy Shield".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.local_es".to_string(),
+                    text: "+# to maximum Energy Shield (Local)".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+            ],
+        }];
+
+        let dict = StatDictionary::from_categories(&cats);
+        assert_eq!(
+            dict.lookup_for_item(&ModifierKind::Suffix, "#% increased Attack Speed", "Gloves")
+                .unwrap()
+                .id,
+            "explicit.global_ias"
+        );
+        assert_eq!(
+            dict.lookup_for_item(&ModifierKind::Suffix, "+# to Accuracy Rating", "Helmets")
+                .unwrap()
+                .id,
+            "explicit.global_acc"
+        );
+        assert_eq!(
+            dict.lookup_for_item(&ModifierKind::Suffix, "#% to Critical Hit Chance", "Foci")
+                .unwrap()
+                .id,
+            "explicit.global_crit"
+        );
+        assert_eq!(
+            dict.lookup_for_item(&ModifierKind::Prefix, "+# to maximum Energy Shield", "Gloves")
+                .unwrap()
+                .id,
+            "explicit.local_es"
+        );
+        assert_eq!(
+            dict.lookup_for_item(&ModifierKind::Prefix, "+# to maximum Energy Shield", "Helmets")
+                .unwrap()
+                .id,
+            "explicit.local_es"
+        );
+    }
+
+    #[test]
+    fn lookup_pseudo_is_deterministic_and_prefers_canonical_match() {
+        let cats = vec![TradeStatCategory {
+            id: "pseudo".to_string(),
+            label: "Pseudo".to_string(),
+            entries: vec![
+                TradeStatEntry {
+                    id: "pseudo.long".to_string(),
+                    text: "+#% total Elemental Resistance (extra)".to_string(),
+                    stat_type: "pseudo".to_string(),
+                },
+                TradeStatEntry {
+                    id: "pseudo.exact".to_string(),
+                    text: "+#% total Elemental Resistance".to_string(),
+                    stat_type: "pseudo".to_string(),
+                },
+            ],
+        }];
+
+        let dict = StatDictionary::from_categories(&cats);
+        let found = dict
+            .lookup_pseudo("total elemental resistance")
+            .expect("should match pseudo");
+        assert_eq!(found.id, "pseudo.exact");
     }
 }

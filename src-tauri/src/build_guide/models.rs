@@ -155,6 +155,22 @@ pub struct CampaignMilestone {
     pub optional: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeWhisperEvent {
+    pub id: String,
+    pub received_at: String,
+    pub buyer: String,
+    pub item_name: String,
+    pub price_amount: String,
+    pub price_currency: String,
+    pub league: String,
+    pub stash_tab: String,
+    pub left: u32,
+    pub top: u32,
+    pub is_quad_hint: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ZoneTrackerState {
@@ -168,4 +184,6 @@ pub struct ZoneTrackerState {
     pub matching_milestones: Vec<CampaignMilestone>,
     pub last_event_at: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub recent_whispers: Vec<TradeWhisperEvent>,
 }
