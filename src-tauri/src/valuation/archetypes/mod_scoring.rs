@@ -386,6 +386,14 @@ pub(super) fn recommended_min_for_mod(m: &ParsedModifier) -> (Option<f64>, bool)
     }
     if m.is_over_rolled {
         // Preserve near-exact roll on Vaal over-rolled mods so we never fall back into normal range!
+        let is_inverted = match (m.roll_min, m.roll_max) {
+            (Some(rmin), Some(rmax)) => rmin > rmax + 1e-6,
+            _ => false,
+        };
+        if is_inverted {
+            // For inverted ranges (e.g. `52(75-60)% reduced ...`), lower is better so a `min` floor is backwards.
+            return (None, true);
+        }
         let min_v = if let Some(rmax) = m.roll_max {
             (val * 0.97).max(rmax + 1.0).floor()
         } else {

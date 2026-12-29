@@ -150,10 +150,18 @@ pub fn build_corruption_report(item: &ParsedItem) -> Option<CorruptionPotentialR
             }
             if m.is_over_rolled {
                 if let (Some(val), Some(rmax)) = (m.primary_value, m.roll_max) {
-                    already_hit_jackpots.push(format!(
-                        "Vaal Over-Roll ({val} > normal max {rmax}): {}",
-                        m.text
-                    ));
+                    let is_inverted = m.roll_min.is_some_and(|rmin| rmin > rmax + 1e-6);
+                    if is_inverted {
+                        already_hit_jackpots.push(format!(
+                            "Vaal Over-Roll ({val} < normal best {rmax}): {}",
+                            m.text
+                        ));
+                    } else {
+                        already_hit_jackpots.push(format!(
+                            "Vaal Over-Roll ({val} > normal max {rmax}): {}",
+                            m.text
+                        ));
+                    }
                 } else {
                     already_hit_jackpots.push(format!("Vaal Over-Roll: {}", m.text));
                 }
@@ -178,7 +186,12 @@ pub fn build_corruption_report(item: &ParsedItem) -> Option<CorruptionPotentialR
             continue;
         }
         let base_cap = m.roll_max.unwrap_or(val);
-        let vaal_cap = ((base_cap * 1.22) * 10.0).round() / 10.0;
+        let is_inverted = m.roll_min.is_some_and(|rmin| rmin > base_cap + 1e-6);
+        let vaal_cap = if is_inverted {
+            ((base_cap * 0.78) * 10.0).round() / 10.0
+        } else {
+            ((base_cap * 1.22) * 10.0).round() / 10.0
+        };
         if (vaal_cap - base_cap).abs() >= 1.0 {
             over_roll_targets.push(OverRollTarget {
                 mod_text: m.text.clone(),
@@ -364,5 +377,32 @@ Corrupted"#;
         assert_eq!(report.badge, "Corrupted Jackpot Detected");
         assert!(report.already_hit_jackpots.len() >= 3);
         assert!(report.over_roll_targets[0].already_over_rolled);
+    }
+
+    #[test]
+    fn does_not_flag_in_range_inverted_mod_as_corrupted_jackpot() {
+        let raw = r#"Item Class: Rings
+Rarity: Unique
+Blackflame
+Amethyst Ring
+--------
+Item Level: 61
+--------
+{ Implicit Modifier }
++7(7-13)% to Chaos Resistance (implicit)
+--------
+{ Unique Modifier }
+30(15-30)% increased Mana Regeneration Rate
+{ Unique Modifier }
+86(80-100)% increased Ignite Magnitude
+{ Unique Modifier }
+69(75-60)% reduced Ignite Duration on Enemies
+--------
+Corrupted"#;
+        let item = parse_poe2_item(raw).expect("should parse corrupted Blackflame");
+        let report = build_corruption_report(&item).expect("should build corruption report");
+        assert!(report.is_corrupted);
+        assert!(report.already_hit_jackpots.is_empty());
+        assert_ne!(report.badge, "Corrupted Jackpot Detected");
     }
 }

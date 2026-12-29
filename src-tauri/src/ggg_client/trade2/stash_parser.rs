@@ -288,16 +288,14 @@ pub(crate) fn parse_raw_stash_entry(
                 .map(|(a, b)| (Some(a), Some(b)))
                 .unwrap_or((None, None));
 
-            let (roll_percentile, is_over_rolled) = match (primary_value, roll_min, roll_max) {
-                (Some(val), Some(rmin), Some(rmax)) if (rmax - rmin).abs() > 1e-6 => {
-                    let raw_pct = ((val - rmin) / (rmax - rmin) * 1000.0).round() / 1000.0;
-                    if corrupted {
-                        (Some(raw_pct), rmax >= 0.0 && val > rmax + 1e-6)
-                    } else {
-                        (Some(raw_pct.clamp(0.0, 1.0)), false)
-                    }
+            let (roll_percentile, is_over_rolled) = {
+                let (pct, is_over) =
+                    crate::parser::item_parser::compute_roll_metrics(primary_value, roll_min, roll_max);
+                if corrupted {
+                    (pct, is_over)
+                } else {
+                    (pct.map(|p| p.clamp(0.0, 1.0)), false)
                 }
-                _ => (None, false),
             };
 
             mod_idx += 1;

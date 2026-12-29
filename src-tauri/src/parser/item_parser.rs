@@ -339,7 +339,7 @@ fn compute_primary_value(normalized: &str, values: &[f64]) -> Option<f64> {
     }
 }
 
-fn compute_roll_metrics(
+pub(crate) fn compute_roll_metrics(
     primary_value: Option<f64>,
     roll_min: Option<f64>,
     roll_max: Option<f64>,
@@ -348,11 +348,21 @@ fn compute_roll_metrics(
         return (None, false);
     };
     let span = rmax - rmin;
-    let is_over = val > rmax + 1e-6 || val < rmin - 1e-6;
-    if span.abs() > 1e-6 {
+    if span > 1e-6 {
+        // Normal ascending range (rmin < rmax): higher is better.
+        // Only values strictly above rmax are Vaal over-rolls; values below rmin are under-rolls (bricks).
         let pct = (val - rmin) / span;
+        let is_over = val > rmax + 1e-6;
+        (Some((pct * 1000.0).round() / 1000.0), is_over)
+    } else if span < -1e-6 {
+        // Inverted descending range (rmin > rmax, e.g. `69(75-60)% reduced Ignite Duration`):
+        // PoE 2 displays worst-best, so values strictly below rmax are Vaal over-rolls,
+        // while values inside [rmax, rmin] are normal rolls and values above rmin are under-rolls.
+        let pct = (val - rmin) / span;
+        let is_over = val < rmax - 1e-6;
         (Some((pct * 1000.0).round() / 1000.0), is_over)
     } else {
+        let is_over = val > rmax + 1e-6;
         let pct = if is_over && rmax.abs() > 1e-6 {
             Some((val / rmax * 1000.0).round() / 1000.0)
         } else {
@@ -1417,6 +1427,57 @@ Corrupted"#;
         assert_eq!(m.roll_min, Some(150.0));
         assert_eq!(m.roll_max, Some(250.0));
         assert!(m.is_over_rolled);
+    }
+
+    #[test]
+    fn handles_inverted_ranges_and_under_rolls_without_false_over_roll() {
+        // Blackflame with `69(75-60)% reduced Ignite Duration on Enemies` is inside [60, 75] -> NOT over-rolled.
+        let sample_normal = r#"Item Class: Rings
+Rarity: Unique
+Blackflame
+Amethyst Ring
+--------
+Item Level: 61
+--------
+{ Unique Modifier }
+69(75-60)% reduced Ignite Duration on Enemies
+--------
+Corrupted"#;
+
+        let item_normal = parse_poe2_item(sample_normal).expect("should parse corrupted Blackflame");
+        let m_normal = &item_normal.modifiers[0];
+        assert_eq!(m_normal.primary_value, Some(69.0));
+        assert_eq!(m_normal.roll_min, Some(75.0));
+        assert_eq!(m_normal.roll_max, Some(60.0));
+        assert_eq!(m_normal.roll_percentile, Some(0.4));
+        assert!(!m_normal.is_over_rolled);
+
+        // Inverted range Vaal over-roll: 52 < best normal 60 -> IS over-rolled.
+        let sample_over = sample_normal.replace("69(75-60)%", "52(75-60)%");
+        let item_over = parse_poe2_item(&sample_over).expect("should parse over-rolled Blackflame");
+        assert!(item_over.modifiers[0].is_over_rolled);
+
+        // Inverted range Vaal under-roll (brick): 82 > worst normal 75 -> NOT over-rolled.
+        let sample_under_inv = sample_normal.replace("69(75-60)%", "82(75-60)%");
+        let item_under_inv =
+            parse_poe2_item(&sample_under_inv).expect("should parse under-rolled Blackflame");
+        assert!(!item_under_inv.modifiers[0].is_over_rolled);
+
+        // Ascending range Vaal under-roll (brick): 120 < min 150 -> NOT over-rolled.
+        let sample_under_asc = r#"Item Class: Bows
+Rarity: Unique
+Widowhail
+Crude Bow
+--------
+Item Level: 70
+--------
+{ Unique Modifier }
+120(150-250)% increased Bonuses gained from Equipped Quiver
+--------
+Corrupted"#;
+        let item_under_asc =
+            parse_poe2_item(sample_under_asc).expect("should parse under-rolled Widowhail");
+        assert!(!item_under_asc.modifiers[0].is_over_rolled);
     }
 
     #[test]
