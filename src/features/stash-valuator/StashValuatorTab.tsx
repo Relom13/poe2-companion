@@ -43,7 +43,11 @@ interface Props {
   manualPriceIds: Record<string, boolean>;
   priceTimestamps: Record<string, string>;
   onUpdateLivePrice: (listingId: string, estimate: PriceEstimate, isManual: boolean) => void;
-  onScan: (accountName: string, maxItems: number) => void;
+  onScan: (
+    accountName: string,
+    maxItems: number,
+    priceFilter?: { amount: number; currency: string } | null
+  ) => void;
   onClearSaved: () => void;
   onInspectInPriceChecker: (item: ParsedItem) => void;
 }
@@ -74,6 +78,9 @@ export function StashValuatorTab({
   const [minInput, setMinInput] = useState(String(minSellValueExalted));
   const [priceBasis, setPriceBasis] = useState<"quick" | "fair">("quick");
   const [maxItems, setMaxItems] = useState<number>(60);
+  const [priceFilterMode, setPriceFilterMode] = useState<"all" | "999_divine" | "custom">("all");
+  const [customPriceAmount, setCustomPriceAmount] = useState<string>("999");
+  const [customPriceCurrency, setCustomPriceCurrency] = useState<string>("divine");
   const [selectedTab, setSelectedTab] = useState<string>("__ALL__");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
@@ -284,9 +291,18 @@ export function StashValuatorTab({
     e.preventDefault();
     const cleaned = accountInput.trim();
     if (!cleaned) return;
+    let priceFilter: { amount: number; currency: string } | null = null;
+    if (priceFilterMode === "999_divine") {
+      priceFilter = { amount: 999, currency: "divine" };
+    } else if (priceFilterMode === "custom") {
+      const amt = Number(customPriceAmount);
+      if (Number.isFinite(amt) && amt > 0) {
+        priceFilter = { amount: amt, currency: customPriceCurrency };
+      }
+    }
     setSelectedTab("__ALL__");
     setSelectedGridItem(null);
-    onScan(cleaned, maxItems);
+    onScan(cleaned, maxItems, priceFilter);
   };
 
   return (
@@ -298,6 +314,12 @@ export function StashValuatorTab({
         onAccountInputChange={setAccountInput}
         maxItems={maxItems}
         onMaxItemsChange={setMaxItems}
+        priceFilterMode={priceFilterMode}
+        onPriceFilterModeChange={setPriceFilterMode}
+        customPriceAmount={customPriceAmount}
+        onCustomPriceAmountChange={setCustomPriceAmount}
+        customPriceCurrency={customPriceCurrency}
+        onCustomPriceCurrencyChange={setCustomPriceCurrency}
         minInput={minInput}
         onMinInputChange={setMinInput}
         minSellValueExalted={minSellValueExalted}

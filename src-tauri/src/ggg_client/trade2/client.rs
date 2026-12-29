@@ -41,6 +41,80 @@ pub struct Trade2Client {
     search_cache_ttl: Duration,
 }
 
+/// Optional exact buyout price filter for `scan_public_stash` (e.g. `999` + `"divine"`
+/// to query only a `~price 999 divine` dump tab via GGG's Trade2 API).
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashPriceFilter {
+    pub amount: f64,
+    pub currency: String,
+}
+
+fn normalize_stash_price_filter(
+    filter: Option<StashPriceFilter>,
+) -> Result<Option<(f64, String)>, TradeError> {
+    let Some(f) = filter else {
+        return Ok(None);
+    };
+    if !f.amount.is_finite() || f.amount <= 0.0 {
+        return Err(TradeError::ApiError {
+            status: 400,
+            message: "Dump tab price filter amount must be a positive number.".to_string(),
+        });
+    }
+    let cur = f.currency.trim().to_ascii_lowercase();
+    let slug = match cur.as_str() {
+        "divine" | "div" | "divine orb" => "divine",
+        "exalted" | "ex" | "exalt" | "exalted orb" => "exalted",
+        "chaos" | "c" | "chaos orb" => "chaos",
+        "mirror" | "mirror of kalandra" => "mirror",
+        "annul" | "orb of annulment" => "annul",
+        "alch" | "alchemy" | "orb of alchemy" => "alch",
+        "regal" | "regal orb" => "regal",
+        "vaal" | "vaal orb" => "vaal",
+        _ => {
+            return Err(TradeError::ApiError {
+                status: 400,
+                message: format!("Unsupported currency filter: `{}`.", f.currency),
+            });
+        }
+    };
+    Ok(Some((f.amount, slug.to_string())))
+}
+
+fn build_public_stash_search_payload(
+    account_trimmed: &str,
+    price_filter: Option<&(f64, String)>,
+) -> serde_json::Value {
+    let mut trade_filters = serde_json::Map::new();
+    trade_filters.insert(
+        "account".to_string(),
+        serde_json::json!({ "input": account_trimmed }),
+    );
+    if let Some((amount, currency)) = price_filter {
+        trade_filters.insert(
+            "price".to_string(),
+            serde_json::json!({
+                "option": currency,
+                "min": amount,
+                "max": amount,
+            }),
+        );
+    }
+
+    serde_json::json!({
+        "query": {
+            "status": { "option": "any" },
+            "filters": {
+                "trade_filters": {
+                    "filters": trade_filters
+                }
+            }
+        },
+        "sort": { "indexed": "desc" }
+    })
+}
+
 impl Trade2Client {
     pub fn new(user_agent: &str, cache_dir: PathBuf) -> Result<Self, TradeError> {
         // Note: reqwest is built WITHOUT a session-cookie store to enforce strict public-only access.
@@ -581,11 +655,14 @@ impl Trade2Client {
 
     /// Scans the user's Public Stash Tabs via GGG's official Trade2 account filter
     /// (public-only, zero session cookies, strictly rate-limited in 10-item batches).
+    /// When `price_filter` is set (e.g. `999` + `"divine"`), GGG returns only items
+    /// priced at that exact buyout (such as a `~price 999 divine` dump tab).
     pub async fn scan_public_stash(
         &self,
         league: String,
         account_name: String,
         max_items: usize,
+        price_filter: Option<StashPriceFilter>,
     ) -> Result<StashValuationResponse, TradeError> {
         let league_trimmed = league.trim().to_string();
         let account_trimmed = account_name.trim().to_string();
@@ -599,12 +676,18 @@ impl Trade2Client {
             });
         }
 
+        let normalized_price_filter = normalize_stash_price_filter(price_filter)?;
         let limit = max_items.clamp(10, 120);
+        let filter_key = match &normalized_price_filter {
+            Some((amt, cur)) => format!("{amt}:{cur}"),
+            None => "all".to_string(),
+        };
         let cache_key = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             league_trimmed,
             account_trimmed.to_ascii_lowercase(),
-            limit
+            limit,
+            filter_key
         );
         if let Some(entry) = self.stash_cache.read().await.get(&cache_key) {
             if entry.created_at.elapsed() < Duration::from_secs(180) {
@@ -615,19 +698,8 @@ impl Trade2Client {
             }
         }
 
-        let payload = serde_json::json!({
-            "query": {
-                "status": { "option": "any" },
-                "filters": {
-                    "trade_filters": {
-                        "filters": {
-                            "account": { "input": account_trimmed }
-                        }
-                    }
-                }
-            },
-            "sort": { "indexed": "desc" }
-        });
+        let payload =
+            build_public_stash_search_payload(&account_trimmed, normalized_price_filter.as_ref());
 
         let league_enc = urlencoding::encode(&league_trimmed);
         self.acquire_slot(EndpointKind::Search).await?;
@@ -669,66 +741,88 @@ impl Trade2Client {
         let dict = self.stat_dict.read().await.clone();
         let mut raw_entries: Vec<RawStashEntry> = Vec::new();
 
-        for chunk in ids.chunks(10) {
+        'chunks: for chunk in ids.chunks(10) {
             if chunk.is_empty() {
                 continue;
-            }
-            if let Err(TradeError::RateLimited(wait)) = self.acquire_slot(EndpointKind::Fetch).await
-            {
-                let snap = self.rate_limit_snapshot().await;
-                if snap.status != "circuit_open" && wait <= 25 {
-                    tokio::time::sleep(Duration::from_secs(wait + 1)).await;
-                    self.acquire_slot(EndpointKind::Fetch).await?;
-                } else {
-                    return Err(TradeError::RateLimited(wait));
-                }
             }
             let fetch_url = format!(
                 "{TRADE2_BASE}/fetch/{}?query={}",
                 chunk.join(","),
                 urlencoding::encode(&search_data.id)
             );
-            let ua = self.current_user_agent().await;
-            let fetch_resp = match self
-                .http
-                .get(fetch_url)
-                .header(reqwest::header::USER_AGENT, ua)
-                .send()
-                .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    self.rate_limiter
-                        .write()
-                        .await
-                        .mark_request_finished_for(EndpointKind::Fetch);
-                    if !raw_entries.is_empty() {
-                        break;
+            let mut retried_429 = false;
+            loop {
+                if let Err(TradeError::RateLimited(wait)) =
+                    self.acquire_slot(EndpointKind::Fetch).await
+                {
+                    let snap = self.rate_limit_snapshot().await;
+                    if snap.status != "circuit_open" && wait <= 25 {
+                        tokio::time::sleep(Duration::from_secs(wait + 1)).await;
+                        self.acquire_slot(EndpointKind::Fetch).await?;
+                    } else if !raw_entries.is_empty() {
+                        break 'chunks;
+                    } else {
+                        return Err(TradeError::RateLimited(wait));
                     }
-                    return Err(e.into());
                 }
-            };
-            let fetch_status = fetch_resp.status().as_u16();
-            self.rate_limiter
-                .write()
-                .await
-                .record_response_for(Some(EndpointKind::Fetch), fetch_status, fetch_resp.headers());
+                let ua = self.current_user_agent().await;
+                let fetch_resp = match self
+                    .http
+                    .get(&fetch_url)
+                    .header(reqwest::header::USER_AGENT, ua)
+                    .send()
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.rate_limiter
+                            .write()
+                            .await
+                            .mark_request_finished_for(EndpointKind::Fetch);
+                        if !raw_entries.is_empty() {
+                            break 'chunks;
+                        }
+                        return Err(e.into());
+                    }
+                };
+                let fetch_status = fetch_resp.status().as_u16();
+                self.rate_limiter.write().await.record_response_for(
+                    Some(EndpointKind::Fetch),
+                    fetch_status,
+                    fetch_resp.headers(),
+                );
 
-            if !fetch_resp.status().is_success() {
-                if !raw_entries.is_empty() {
-                    break;
+                if fetch_status == 429 && !retried_429 {
+                    retried_429 = true;
+                    let snap = self.rate_limit_snapshot().await;
+                    let wait = if snap.wait_seconds > 0 {
+                        snap.wait_seconds.clamp(2, 25)
+                    } else {
+                        5
+                    };
+                    if snap.status != "circuit_open" {
+                        tokio::time::sleep(Duration::from_secs(wait + 1)).await;
+                        continue;
+                    }
                 }
-                return Err(TradeError::ApiError {
-                    status: fetch_status,
-                    message: fetch_resp.text().await.unwrap_or_default(),
-                });
-            }
 
-            let fetch_data: FetchApiResponse = fetch_resp.json().await?;
-            for raw in fetch_data.result {
-                if let Some(entry) = parse_raw_stash_entry(raw, &dict) {
-                    raw_entries.push(entry);
+                if !fetch_resp.status().is_success() {
+                    if !raw_entries.is_empty() {
+                        break 'chunks;
+                    }
+                    return Err(TradeError::ApiError {
+                        status: fetch_status,
+                        message: fetch_resp.text().await.unwrap_or_default(),
+                    });
                 }
+
+                let fetch_data: FetchApiResponse = fetch_resp.json().await?;
+                for raw in fetch_data.result {
+                    if let Some(entry) = parse_raw_stash_entry(raw, &dict) {
+                        raw_entries.push(entry);
+                    }
+                }
+                break;
             }
         }
 
@@ -919,5 +1013,46 @@ impl Trade2Client {
         self.sync_currency_rates_from_snapshot(&fetched).await;
         self.search_cache.write().await.clear();
         Ok(fetched)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_stash_payload_omits_price_when_filter_is_none() {
+        let payload = build_public_stash_search_payload("Exile#1234", None);
+        let trade = &payload["query"]["filters"]["trade_filters"]["filters"];
+        assert_eq!(trade["account"]["input"], "Exile#1234");
+        assert!(trade.get("price").is_none());
+    }
+
+    #[test]
+    fn public_stash_payload_sets_exact_price_when_filter_is_present() {
+        let norm = normalize_stash_price_filter(Some(StashPriceFilter {
+            amount: 999.0,
+            currency: "Divine".to_string(),
+        }))
+        .unwrap();
+        let payload = build_public_stash_search_payload("Exile#1234", norm.as_ref());
+        let price = &payload["query"]["filters"]["trade_filters"]["filters"]["price"];
+        assert_eq!(price["option"], "divine");
+        assert_eq!(price["min"], 999.0);
+        assert_eq!(price["max"], 999.0);
+    }
+
+    #[test]
+    fn normalize_rejects_invalid_amount_or_currency() {
+        assert!(normalize_stash_price_filter(Some(StashPriceFilter {
+            amount: 0.0,
+            currency: "divine".to_string(),
+        }))
+        .is_err());
+        assert!(normalize_stash_price_filter(Some(StashPriceFilter {
+            amount: 10.0,
+            currency: "invalid_orb".to_string(),
+        }))
+        .is_err());
     }
 }

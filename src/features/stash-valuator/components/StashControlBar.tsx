@@ -13,6 +13,12 @@ interface StashControlBarProps {
   onAccountInputChange: (val: string) => void;
   maxItems: number;
   onMaxItemsChange: (val: number) => void;
+  priceFilterMode: "all" | "999_divine" | "custom";
+  onPriceFilterModeChange: (val: "all" | "999_divine" | "custom") => void;
+  customPriceAmount: string;
+  onCustomPriceAmountChange: (val: string) => void;
+  customPriceCurrency: string;
+  onCustomPriceCurrencyChange: (val: string) => void;
   minInput: string;
   onMinInputChange: (val: string) => void;
   minSellValueExalted: number;
@@ -30,6 +36,12 @@ export function StashControlBar({
   onAccountInputChange,
   maxItems,
   onMaxItemsChange,
+  priceFilterMode,
+  onPriceFilterModeChange,
+  customPriceAmount,
+  onCustomPriceAmountChange,
+  customPriceCurrency,
+  onCustomPriceCurrencyChange,
   minInput,
   onMinInputChange,
   minSellValueExalted,
@@ -150,6 +162,57 @@ export function StashControlBar({
             <option value={90}>Up to 90 items (9 fetches)</option>
             <option value={120}>Up to 120 items (Quad Tab · 12 fetches)</option>
           </select>
+        </div>
+
+        <div>
+          <label
+            className="block text-[10px] font-semibold uppercase tracking-wider text-stone-400"
+            title="Filter GGG's Trade2 search to only items priced at an exact dump-tab buyout (e.g. 999 Divine) so other public tabs do not consume Batch Limit."
+          >
+            Dump Tab Price Filter
+          </label>
+          <div className="mt-1 flex items-center gap-1.5">
+            <select
+              value={priceFilterMode}
+              onChange={(e) =>
+                onPriceFilterModeChange(e.target.value as "all" | "999_divine" | "custom")
+              }
+              className="rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
+            >
+              <option value="all">All Public Tabs</option>
+              <option value="999_divine">999 Divine (Dump Tab)</option>
+              <option value="custom">Custom Exact Price...</option>
+            </select>
+            {priceFilterMode === "custom" && (
+              <>
+                <input
+                  type="number"
+                  min={0.1}
+                  step="any"
+                  value={customPriceAmount}
+                  onChange={(e) => onCustomPriceAmountChange(e.target.value)}
+                  placeholder="999"
+                  aria-label="Exact buyout amount"
+                  className="w-20 rounded-lg border border-stone-700 bg-stone-950 px-2 py-2 font-mono text-xs text-amber-200 focus:border-amber-500 focus:outline-none"
+                />
+                <select
+                  value={customPriceCurrency}
+                  onChange={(e) => onCustomPriceCurrencyChange(e.target.value)}
+                  aria-label="Exact buyout currency"
+                  className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-2 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
+                >
+                  <option value="divine">Divine</option>
+                  <option value="exalted">Exalted</option>
+                  <option value="chaos">Chaos</option>
+                  <option value="mirror">Mirror</option>
+                  <option value="annul">Annul</option>
+                  <option value="alch">Alchemy</option>
+                  <option value="regal">Regal</option>
+                  <option value="vaal">Vaal</option>
+                </select>
+              </>
+            )}
+          </div>
         </div>
 
         <div>

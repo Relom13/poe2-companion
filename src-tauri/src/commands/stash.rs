@@ -8,6 +8,7 @@ use crate::ggg_client::oauth::{
     disconnect_oauth, fetch_private_stash_tabs, load_oauth_status, start_oauth_pkce_flow,
     OAuthStashTabSummary, OAuthStatus,
 };
+use crate::ggg_client::trade2::StashPriceFilter;
 use crate::valuation::StashValuationResponse;
 
 fn saved_stash_path() -> PathBuf {
@@ -20,10 +21,16 @@ pub async fn scan_public_stash(
     league: String,
     account_name: String,
     max_items: Option<usize>,
+    price_filter: Option<StashPriceFilter>,
 ) -> Result<StashValuationResponse, String> {
     state
         .trade_client
-        .scan_public_stash(league, account_name, max_items.unwrap_or(40))
+        .scan_public_stash(
+            league,
+            account_name,
+            max_items.unwrap_or(40),
+            price_filter,
+        )
         .await
         .map_err(|e| e.to_string())
 }

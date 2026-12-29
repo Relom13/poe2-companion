@@ -316,7 +316,11 @@ export function MainDashboard() {
     flashStatus("Saved stash valuation cleared.", 2000);
   };
 
-  const handleScanPublicStash = async (accountName: string, maxItems: number) => {
+  const handleScanPublicStash = async (
+    accountName: string,
+    maxItems: number,
+    priceFilter?: { amount: number; currency: string } | null
+  ) => {
     if (!config) return;
     setScanningStash(true);
     setErrorMsg(null);
@@ -329,6 +333,7 @@ export function MainDashboard() {
         league: config.league,
         accountName,
         maxItems,
+        priceFilter: priceFilter ?? null,
       });
       setStashLivePrices({});
       setStashManualPriceIds({});

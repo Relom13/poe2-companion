@@ -83,8 +83,12 @@ export const api = {
     invoke<CurrencyRates>("refresh_currency_rates", { league }),
   lookupEconomyPrice: (params: { league: string; itemName: string; baseType: string }) =>
     invoke<EconomyPriceHint | null>("lookup_economy_price", params),
-  scanPublicStash: (params: { league: string; accountName: string; maxItems?: number }) =>
-    invoke<StashValuationResponse>("scan_public_stash", params),
+  scanPublicStash: (params: {
+    league: string;
+    accountName: string;
+    maxItems?: number;
+    priceFilter?: { amount: number; currency: string } | null;
+  }) => invoke<StashValuationResponse>("scan_public_stash", params),
   loadStashValuationState: () =>
     invoke<SavedStashValuationState | null>("load_stash_valuation_state"),
   saveStashValuationState: (snapshot: SavedStashValuationState) =>
