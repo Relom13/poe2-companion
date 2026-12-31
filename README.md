@@ -48,11 +48,19 @@ This companion treats the PoE 2 client as a completely isolated black box:
 
 ### 4. Build & Leveling Guide
 - **Offline PoB2 & `.build` Importer:** Decodes Path of Building 2 export codes (`URL-safe Base64 -> Zlib -> XML`), raw PoB2 XML, and PoE 2 `.build` JSON files 100% offline in Rust.
+- **Direct Character Sync (Official OAuth 2.1):** Imports equipped gear from your live PoE 2 character via read-only GGG OAuth (`account:characters`), powering the Build Upgrade Checker against your real equipped items.
 - **Interactive 2D Passive Tree Canvas & Step Scrubber:** Smooth 60 FPS pan/zoom passive tree viewer with allocated pathing, spec-to-spec node diffs, node search, and step-by-step leveling timeline.
 - **Paper-Doll Gear & Gem Links:** Visual gem socket links and 15-slot equipment Paper-Doll + Ledger with locally cached artwork and 1-click Send to Price Checker / Crafting (zero OS clipboard writes).
 - **Shared Read-Only `Client.txt` Zone Tracker & Overlay Card:** Optional passive `Client.txt` / `LatestClient.txt` watcher opened with `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` to highlight permanent campaign rewards (Spirit, Passives, Resistances) in the Dashboard and Overlay.
 
-### 5. Persistent Item History
+### 5. Session & Sales Tracker
+- **Passive Map Run & Profit/hr Tracker:** Tracks active zone/map duration, completed map runs, deaths, and level-ups from `Client.txt`, and computes Exalted/Divine per hour and per map from Stash Valuator baseline vs. latest snapshots.
+- **Silent Trade Whisper & Sales Log:** Automatically logs incoming trade whispers with stash coordinates, Exalted conversion, Pending/Sold/Dismissed toggles, minimum price filter, and revenue breakdown by stash tab.
+
+### 6. League Economy (`poe2scout`)
+- **Market Browser & Quick Converter:** Searchable, categorized live league market table (Currency, Runes, Omens, Essences, Fragments, Uniques) with a bidirectional currency converter (zero GGG Trade API calls).
+
+### 7. Persistent Item History
 - Automatically saves up to 25 recently copied items to disk (`item_history.json`) so your inspection history persists across restarts, with one-click re-inspection or jump to Crafting.
 
 ---

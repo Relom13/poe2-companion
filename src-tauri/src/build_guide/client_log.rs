@@ -10,6 +10,8 @@ use tokio::sync::RwLock;
 
 use crate::core::config::{AppConfig, DisplayMode};
 use crate::core::show_overlay_non_focusing;
+use crate::ggg_client::Trade2Client;
+use crate::session::{save_session, SessionState, EVENT_SESSION_UPDATED};
 
 use super::campaign::{infer_act_for_zone, match_milestones_for_zone};
 use super::models::{TradeWhisperEvent, ZoneTrackerState};
@@ -64,6 +66,7 @@ pub enum LogEvent {
         character: String,
         level: u32,
     },
+    PlayerSlain(String),
     IncomingTradeWhisper(TradeWhisperEvent),
 }
 
@@ -185,6 +188,21 @@ pub fn parse_client_log_line(line: &str) -> Option<LogEvent> {
         }
     }
 
+    // Example:
+    // ... : WindRunner has been slain.
+    if let Some(idx) = trimmed.find(" has been slain.") {
+        let before = &trimmed[..idx];
+        let char_segment = before
+            .rsplit("] :")
+            .next()
+            .or_else(|| before.rsplit(':').next())
+            .unwrap_or(before)
+            .trim();
+        if !char_segment.is_empty() && !char_segment.contains(' ') {
+            return Some(LogEvent::PlayerSlain(char_segment.to_string()));
+        }
+    }
+
     None
 }
 
@@ -212,6 +230,7 @@ pub fn apply_log_event(state: &mut ZoneTrackerState, ev: LogEvent) -> bool {
             state.error = None;
             changed
         }
+        LogEvent::PlayerSlain(_) => false,
         LogEvent::IncomingTradeWhisper(whisper) => {
             let is_dup = state.recent_whispers.first().is_some_and(|first| {
                 first.id == whisper.id
@@ -291,6 +310,8 @@ pub fn spawn_client_log_watcher(
     app: AppHandle,
     config: Arc<RwLock<AppConfig>>,
     zone_state: Arc<RwLock<ZoneTrackerState>>,
+    session_state: Arc<RwLock<SessionState>>,
+    trade_client: Arc<Trade2Client>,
 ) {
     tauri::async_runtime::spawn(async move {
         let mut active_path: Option<PathBuf> = None;
@@ -381,12 +402,12 @@ pub fn spawn_client_log_watcher(
                         let mut zs = zone_state.write().await;
                         zs.watching = true;
                         zs.error = None;
-                        for ev in events {
-                            let whisper_copy = match &ev {
+                        for ev in &events {
+                            let whisper_copy = match ev {
                                 LogEvent::IncomingTradeWhisper(w) => Some(w.clone()),
                                 _ => None,
                             };
-                            if apply_log_event(&mut zs, ev) {
+                            if apply_log_event(&mut zs, ev.clone()) {
                                 changed = true;
                                 if let Some(w) = whisper_copy {
                                     new_whispers.push(w);
@@ -408,6 +429,43 @@ pub fn spawn_client_log_watcher(
                         if let Some(overlay) = app.get_webview_window("overlay") {
                             let _ = show_overlay_non_focusing(&overlay);
                         }
+                    }
+
+                    // Update passive Session & Sales tracker from live log events.
+                    let rates = trade_client.get_currency_rates().await;
+                    let now_rfc3339 = chrono::Utc::now().to_rfc3339();
+                    let mut session_changed = false;
+                    let session_snapshot = {
+                        let mut sess = session_state.write().await;
+                        for ev in events {
+                            match ev {
+                                LogEvent::EnteredZone(zone) => {
+                                    if sess.record_zone_entry(zone, now_rfc3339.clone()) {
+                                        session_changed = true;
+                                    }
+                                }
+                                LogEvent::LevelUp { .. } => {
+                                    if sess.record_level_up() {
+                                        session_changed = true;
+                                    }
+                                }
+                                LogEvent::PlayerSlain(_) => {
+                                    if sess.record_death() {
+                                        session_changed = true;
+                                    }
+                                }
+                                LogEvent::IncomingTradeWhisper(w) => {
+                                    if sess.record_whisper(&w, &rates) {
+                                        session_changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        sess.clone()
+                    };
+                    if session_changed {
+                        let _ = save_session(&session_snapshot);
+                        let _ = app.emit(EVENT_SESSION_UPDATED, &session_snapshot);
                     }
                 }
             }

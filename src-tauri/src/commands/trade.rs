@@ -1,3 +1,4 @@
+use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -6,6 +7,17 @@ use crate::ggg_client::{
     EconomyPriceHint, MetadataStatus, RateLimitSnapshot, TradeSearchRequest, TradeSearchResponse,
 };
 use crate::valuation::{CorruptedJackpotInspection, CurrencyRates};
+use crate::valuation::stash_valuator::EconomyItemEntry;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomySnapshotView {
+    pub league: String,
+    pub updated_at: Option<String>,
+    pub divine_to_exalted: f64,
+    pub rates: CurrencyRates,
+    pub items: Vec<EconomyItemEntry>,
+}
 
 #[tauri::command]
 pub async fn get_metadata_status(state: State<'_, AppState>) -> Result<MetadataStatus, String> {
@@ -86,6 +98,58 @@ pub async fn lookup_economy_price(
         .trade_client
         .lookup_economy_price(&league, &item_name, &base_type)
         .await)
+}
+
+#[tauri::command]
+pub async fn get_economy_snapshot(
+    state: State<'_, AppState>,
+    league: String,
+    force_refresh: Option<bool>,
+) -> Result<EconomySnapshotView, String> {
+    let mut snapshot = if force_refresh.unwrap_or(false) {
+        state.trade_client.refresh_economy_snapshot(&league).await?
+    } else {
+        let cached = state.trade_client.get_economy_snapshot(&league).await;
+        if cached.items.is_empty() && !cached.is_fresh(3600) {
+            state
+                .trade_client
+                .refresh_economy_snapshot(&league)
+                .await
+                .unwrap_or(cached)
+        } else {
+            cached
+        }
+    };
+
+    // Fallback: if an older disk snapshot only had `unit_prices_exalted` without `items`,
+    // materialize an unsorted-then-sorted general list so the UI still renders immediately.
+    if snapshot.items.is_empty() && !snapshot.unit_prices_exalted.is_empty() {
+        let mut fallback_items: Vec<EconomyItemEntry> = snapshot
+            .unit_prices_exalted
+            .iter()
+            .map(|(k, v)| EconomyItemEntry {
+                name: k.clone(),
+                category: "Market".to_string(),
+                exalted_value: (*v * 100.0).round() / 100.0,
+            })
+            .collect();
+        fallback_items.sort_by(|a, b| {
+            b.exalted_value
+                .partial_cmp(&a.exalted_value)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        snapshot.items = fallback_items;
+    }
+
+    let rates = state.trade_client.get_currency_rates().await;
+    Ok(EconomySnapshotView {
+        league: snapshot.league,
+        updated_at: snapshot.updated_at,
+        divine_to_exalted: rates.divine_to_exalted,
+        rates,
+        items: snapshot.items,
+    })
 }
 
 #[tauri::command]

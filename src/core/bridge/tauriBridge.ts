@@ -15,14 +15,18 @@ import type {
   CurrencyRates,
   DisplayMode,
   EconomyPriceHint,
+  EconomySnapshotView,
   ManualItemValuationPayload,
   MetadataStatus,
   MonteCarloRequest,
   MonteCarloResult,
+  OAuthCharacterSummary,
   OverlayPickListPayload,
   ParsedItem,
   RateLimitSnapshot,
+  SaleStatus,
   SavedStashValuationState,
+  SessionState,
   StashValuationResponse,
   TradeSearchRequest,
   TradeSearchResponse,
@@ -83,6 +87,8 @@ export const api = {
     invoke<CurrencyRates>("refresh_currency_rates", { league }),
   lookupEconomyPrice: (params: { league: string; itemName: string; baseType: string }) =>
     invoke<EconomyPriceHint | null>("lookup_economy_price", params),
+  getEconomySnapshot: (league: string, forceRefresh = false) =>
+    invoke<EconomySnapshotView>("get_economy_snapshot", { league, forceRefresh }),
   scanPublicStash: (params: {
     league: string;
     accountName: string;
@@ -165,6 +171,21 @@ export const api = {
   disconnectGggOauth: () => invoke<OAuthStatus>("disconnect_ggg_oauth"),
   fetchOauthPrivateStashTabs: (league: string) =>
     invoke<PrivateStashTab[]>("fetch_oauth_private_stash_tabs", { league }),
+  fetchOauthCharacters: () => invoke<OAuthCharacterSummary[]>("fetch_oauth_characters"),
+  syncOauthCharacterToBuild: (
+    characterName: string,
+    mode?: "merge_active" | "new_build"
+  ) => invoke<BuildLibraryState>("sync_oauth_character_to_build", { characterName, mode }),
+  getSessionState: () => invoke<SessionState>("get_session_state"),
+  startNewSession: (baselineStashExalted?: number | null) =>
+    invoke<SessionState>("start_new_session", { baselineStashExalted }),
+  setSessionStashBaseline: (exaltedTotal: number) =>
+    invoke<SessionState>("set_session_stash_baseline", { exaltedTotal }),
+  updateSessionStashTotal: (exaltedTotal: number) =>
+    invoke<SessionState>("update_session_stash_total", { exaltedTotal }),
+  updateSaleStatus: (saleId: string, status: SaleStatus) =>
+    invoke<SessionState>("update_sale_status", { saleId, status }),
+  clearSessionSales: () => invoke<SessionState>("clear_session_sales"),
   hideCurrentWindow: () => getCurrentWindow().hide(),
 };
 
@@ -236,6 +257,14 @@ export function onTradeWhisper(
   handler: (whisper: TradeWhisperEvent) => void
 ): Promise<UnlistenFn> {
   return listen<TradeWhisperEvent>("poe2://trade-whisper", (event) =>
+    handler(event.payload)
+  );
+}
+
+export function onSessionUpdated(
+  handler: (state: SessionState) => void
+): Promise<UnlistenFn> {
+  return listen<SessionState>("poe2://session-updated", (event) =>
     handler(event.payload)
   );
 }

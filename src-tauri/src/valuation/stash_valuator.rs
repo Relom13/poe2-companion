@@ -15,6 +15,14 @@ use super::archetypes::{
 use super::base_advisor::BaseAlertTier;
 use super::currency_rates::CurrencyRates;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomyItemEntry {
+    pub name: String,
+    pub category: String,
+    pub exalted_value: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct EconomySnapshot {
@@ -22,6 +30,8 @@ pub struct EconomySnapshot {
     pub updated_at: Option<String>,
     /// Lowercase item name/base -> Exalted price per unit
     pub unit_prices_exalted: HashMap<String, f64>,
+    #[serde(default)]
+    pub items: Vec<EconomyItemEntry>,
 }
 
 impl EconomySnapshot {
@@ -40,6 +50,7 @@ impl EconomySnapshot {
             league: league.to_string(),
             updated_at: None,
             unit_prices_exalted: HashMap::new(),
+            items: Vec::new(),
         }
     }
 
@@ -81,30 +92,31 @@ impl EconomySnapshot {
         user_agent: Option<&str>,
     ) -> Self {
         let league_enc = urlencoding::encode(league.trim());
-        let endpoints = [
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Currency"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Runes"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Ritual"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Essences"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Ultimatum"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Fragments"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Breach"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Delirium"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Expedition"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=accessory"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=armour"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=weapon"),
-            format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=jewel"),
+        let endpoints: [(&str, String); 13] = [
+            ("Currency", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Currency")),
+            ("Runes & Soul Cores", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Runes")),
+            ("Ritual & Omens", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Ritual")),
+            ("Essences", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Essences")),
+            ("Ultimatum", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Ultimatum")),
+            ("Fragments", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Fragments")),
+            ("Breach", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Breach")),
+            ("Delirium", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Delirium")),
+            ("Expedition", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Currencies/ByCategory?category=Expedition")),
+            ("Unique Accessories", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=accessory")),
+            ("Unique Armour", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=armour")),
+            ("Unique Weapons", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=weapon")),
+            ("Unique Jewels", format!("https://api.poe2scout.com/poe2/Leagues/{league_enc}/Uniques/ByCategory?category=jewel")),
         ];
 
         let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut join_set = tokio::task::JoinSet::new();
         let ua_owned = user_agent.map(|s| s.to_string());
 
-        for url in endpoints {
+        for (category, url) in endpoints {
             let client = http.clone();
             let sem = std::sync::Arc::clone(&semaphore);
             let ua = ua_owned.clone();
+            let cat_owned = category.to_string();
             join_set.spawn(async move {
                 let _permit = sem.acquire_owned().await.ok()?;
                 let mut req = client.get(&url);
@@ -119,10 +131,21 @@ impl EconomySnapshot {
                 let mut items: Vec<&serde_json::Value> = Vec::new();
                 super::currency_rates::collect_item_objects(&body, &mut items);
                 let mut local_prices: Vec<(String, f64)> = Vec::new();
+                let mut local_entries: Vec<EconomyItemEntry> = Vec::new();
                 for entry in items {
                     let Some(p) = super::currency_rates::extract_exalted_price(entry) else {
                         continue;
                     };
+                    let display_name = super::currency_rates::get_str_ci(entry, &["text", "name"])
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    if let Some(ref dname) = display_name {
+                        local_entries.push(EconomyItemEntry {
+                            name: dname.clone(),
+                            category: cat_owned.clone(),
+                            exalted_value: (p * 100.0).round() / 100.0,
+                        });
+                    }
                     for key_field in [["text"], ["name"]] {
                         if let Some(name) = super::currency_rates::get_str_ci(entry, &key_field) {
                             let k = name.trim().to_ascii_lowercase();
@@ -132,18 +155,31 @@ impl EconomySnapshot {
                         }
                     }
                 }
-                Some(local_prices)
+                Some((local_prices, local_entries))
             });
         }
 
         let mut prices = HashMap::new();
+        let mut dedup_entries: HashMap<(String, String), EconomyItemEntry> = HashMap::new();
         while let Some(res) = join_set.join_next().await {
-            if let Ok(Some(local_prices)) = res {
+            if let Ok(Some((local_prices, local_entries))) = res {
                 for (k, p) in local_prices {
                     prices.insert(k, p);
                 }
+                for entry in local_entries {
+                    let key = (entry.category.clone(), entry.name.to_ascii_lowercase());
+                    dedup_entries.insert(key, entry);
+                }
             }
         }
+
+        let mut sorted_items: Vec<EconomyItemEntry> = dedup_entries.into_values().collect();
+        sorted_items.sort_by(|a, b| {
+            b.exalted_value
+                .partial_cmp(&a.exalted_value)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.name.cmp(&b.name))
+        });
 
         Self {
             league: league.to_string(),
@@ -153,6 +189,7 @@ impl EconomySnapshot {
                 Some(chrono::Utc::now().to_rfc3339())
             },
             unit_prices_exalted: prices,
+            items: sorted_items,
         }
     }
 }

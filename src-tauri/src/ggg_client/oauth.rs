@@ -21,6 +21,7 @@ const AUTHORIZE_URL: &str = "https://www.pathofexile.com/oauth/authorize";
 const TOKEN_URL: &str = "https://www.pathofexile.com/oauth/token";
 const PROFILE_URL: &str = "https://api.pathofexile.com/profile";
 const STASH_URL_BASE: &str = "https://api.pathofexile.com/stash/poe2";
+const CHARACTER_URL_BASE: &str = "https://api.pathofexile.com/character/poe2";
 const DEFAULT_SCOPES: &str = "account:profile account:stashes account:characters";
 const CALLBACK_TIMEOUT_SECS: u64 = 120;
 
@@ -42,6 +43,23 @@ pub struct OAuthStashTabSummary {
     pub tab_type: String,
     pub index: u32,
     pub items_count: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthCharacterSummary {
+    pub id: String,
+    pub name: String,
+    pub class_name: String,
+    pub league: String,
+    pub level: u32,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct OAuthCharacterGear {
+    pub summary: OAuthCharacterSummary,
+    pub item_set: crate::build_guide::models::BuildItemSet,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -502,6 +520,356 @@ pub async fn fetch_private_stash_tabs(
         .collect())
 }
 
+#[derive(Debug, Deserialize)]
+struct CharacterListResponse {
+    #[serde(default)]
+    characters: Vec<RawOAuthCharacter>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CharacterDetailResponse {
+    character: Option<RawOAuthCharacter>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawOAuthCharacter {
+    #[serde(default)]
+    id: String,
+    name: String,
+    #[serde(default)]
+    class: String,
+    #[serde(default)]
+    league: Option<String>,
+    #[serde(default)]
+    level: u32,
+    #[serde(default)]
+    current: bool,
+    #[serde(default)]
+    equipment: Vec<serde_json::Value>,
+    #[serde(default)]
+    items: Vec<serde_json::Value>,
+}
+
+fn map_ggg_inventory_id_to_slot(inv_id: &str) -> Option<&'static str> {
+    match inv_id.trim() {
+        "Weapon" => Some("Weapon 1"),
+        "Offhand" => Some("Weapon 2"),
+        "Weapon2" => Some("Weapon 1 Swap"),
+        "Offhand2" => Some("Weapon 2 Swap"),
+        "Helm" => Some("Helmet"),
+        "BodyArmour" => Some("Body Armour"),
+        "Gloves" => Some("Gloves"),
+        "Boots" => Some("Boots"),
+        "Belt" => Some("Belt"),
+        "Amulet" => Some("Amulet"),
+        "Ring" => Some("Ring 1"),
+        "Ring2" => Some("Ring 2"),
+        _ => None,
+    }
+}
+
+fn map_ggg_frame_type_to_rarity(frame_type: u64) -> &'static str {
+    match frame_type {
+        0 => "Normal",
+        1 => "Magic",
+        2 => "Rare",
+        3 => "Unique",
+        _ => "Rare",
+    }
+}
+
+fn extract_string_array(val: &serde_json::Value, key: &str) -> Vec<String> {
+    val.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.as_str().map(|t| t.trim().to_string()))
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn build_raw_item_text_from_ggg_json(item: &serde_json::Value, rarity: &str, name: &str, base_type: &str) -> (String, Vec<String>) {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!("Rarity: {rarity}"));
+    if !name.is_empty() && name != base_type {
+        lines.push(name.to_string());
+    }
+    if !base_type.is_empty() {
+        lines.push(base_type.to_string());
+    }
+
+    // Properties (Armour, Evasion, Energy Shield, Physical Damage, Attacks per Second, etc.)
+    if let Some(props) = item.get("properties").and_then(|v| v.as_array()) {
+        let mut prop_lines = Vec::new();
+        for p in props {
+            let pname = p.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if pname.is_empty() {
+                continue;
+            }
+            let values: Vec<String> = p
+                .get("values")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|pair| pair.as_array()?.first()?.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if values.is_empty() {
+                prop_lines.push(pname.to_string());
+            } else {
+                prop_lines.push(format!("{pname}: {}", values.join(", ")));
+            }
+        }
+        if !prop_lines.is_empty() {
+            lines.push("--------".to_string());
+            lines.extend(prop_lines);
+        }
+    }
+
+    if let Some(ilvl) = item.get("ilvl").and_then(|v| v.as_u64()) {
+        lines.push("--------".to_string());
+        lines.push(format!("Item Level: {ilvl}"));
+    }
+
+    let enchants = extract_string_array(item, "enchantMods");
+    let runes = extract_string_array(item, "runeMods");
+    let implicits = extract_string_array(item, "implicitMods");
+    let fractured = extract_string_array(item, "fracturedMods");
+    let explicits = extract_string_array(item, "explicitMods");
+    let crafted = extract_string_array(item, "craftedMods");
+    let desecrated = extract_string_array(item, "desecratedMods");
+
+    if !enchants.is_empty() {
+        lines.push("--------".to_string());
+        for m in &enchants {
+            lines.push(format!("{m} (enchant)"));
+        }
+    }
+    if !runes.is_empty() {
+        lines.push("--------".to_string());
+        for m in &runes {
+            lines.push(format!("{m} (rune)"));
+        }
+    }
+    if !implicits.is_empty() {
+        lines.push("--------".to_string());
+        for m in &implicits {
+            lines.push(format!("{m} (implicit)"));
+        }
+    }
+
+    let mut body_mods: Vec<String> = Vec::new();
+    for m in &fractured {
+        body_mods.push(format!("{m} (fractured)"));
+    }
+    body_mods.extend(explicits.iter().cloned());
+    for m in &crafted {
+        body_mods.push(format!("{m} (crafted)"));
+    }
+    for m in &desecrated {
+        body_mods.push(format!("{m} (desecrated)"));
+    }
+
+    if !body_mods.is_empty() {
+        lines.push("--------".to_string());
+        lines.extend(body_mods);
+    }
+
+    if item.get("corrupted").and_then(|v| v.as_bool()).unwrap_or(false) {
+        lines.push("--------".to_string());
+        lines.push("Corrupted".to_string());
+    }
+
+    let mut key_mods: Vec<String> = Vec::new();
+    key_mods.extend(fractured.into_iter());
+    key_mods.extend(explicits.into_iter());
+    key_mods.extend(implicits.into_iter());
+    key_mods.extend(runes.into_iter());
+    key_mods.truncate(8);
+
+    (lines.join("\n"), key_mods)
+}
+
+pub fn convert_ggg_equipment_to_item_set(
+    character_name: &str,
+    raw_items: &[serde_json::Value],
+) -> crate::build_guide::models::BuildItemSet {
+    let mut slots = Vec::new();
+    for (idx, item) in raw_items.iter().enumerate() {
+        let inv_id = item
+            .get("inventoryId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let Some(slot) = map_ggg_inventory_id_to_slot(inv_id) else {
+            continue;
+        };
+        let frame_type = item.get("frameType").and_then(|v| v.as_u64()).unwrap_or(2);
+        let rarity = map_ggg_frame_type_to_rarity(frame_type).to_string();
+        let base_type = item
+            .get("baseType")
+            .or_else(|| item.get("typeLine"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let raw_name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let name = if raw_name.is_empty() {
+            base_type.clone()
+        } else {
+            raw_name
+        };
+        let item_id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| format!("oauth-{idx}"));
+
+        let (raw_text, key_mods) = build_raw_item_text_from_ggg_json(item, &rarity, &name, &base_type);
+
+        slots.push(crate::build_guide::models::BuildItemSlot {
+            slot: slot.to_string(),
+            item_id,
+            name,
+            base_type,
+            rarity,
+            key_mods,
+            raw_text,
+        });
+    }
+
+    crate::build_guide::models::BuildItemSet {
+        id: format!(
+            "oauth-char-{}",
+            character_name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                .collect::<String>()
+        ),
+        title: format!("Equipped: {character_name}"),
+        slots,
+    }
+}
+
+pub async fn fetch_oauth_characters(
+    client_id: &str,
+    contact_info: &str,
+) -> Result<Vec<OAuthCharacterSummary>, String> {
+    let cid = client_id.trim();
+    if cid.is_empty() {
+        return Err("Missing GGG OAuth Client ID.".to_string());
+    }
+    let token = load_stored_token()
+        .ok_or_else(|| "Not connected to GGG OAuth. Please authorize in Settings first.".to_string())?;
+    if token.access_token.is_empty() {
+        return Err("Stored OAuth token is empty. Please reconnect.".to_string());
+    }
+
+    let http = build_http_client()?;
+    let user_agent = format_oauth_user_agent(cid, contact_info);
+    let resp = http
+        .get(CHARACTER_URL_BASE)
+        .header(reqwest::header::USER_AGENT, &user_agent)
+        .bearer_auth(&token.access_token)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch OAuth characters: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        return Err(format!("GGG OAuth characters request failed with HTTP {status}."));
+    }
+
+    let body: CharacterListResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse GGG OAuth character list: {e}"))?;
+
+    Ok(body
+        .characters
+        .into_iter()
+        .map(|c| OAuthCharacterSummary {
+            id: if c.id.is_empty() { c.name.clone() } else { c.id },
+            name: c.name,
+            class_name: c.class,
+            league: c.league.unwrap_or_else(|| "Standard".to_string()),
+            level: c.level,
+            current: c.current,
+        })
+        .collect())
+}
+
+pub async fn fetch_oauth_character_gear(
+    character_name: &str,
+    client_id: &str,
+    contact_info: &str,
+) -> Result<OAuthCharacterGear, String> {
+    let cid = client_id.trim();
+    if cid.is_empty() {
+        return Err("Missing GGG OAuth Client ID.".to_string());
+    }
+    let char_name = character_name.trim();
+    if char_name.is_empty() {
+        return Err("Character name is required.".to_string());
+    }
+    let token = load_stored_token()
+        .ok_or_else(|| "Not connected to GGG OAuth. Please authorize in Settings first.".to_string())?;
+    if token.access_token.is_empty() {
+        return Err("Stored OAuth token is empty. Please reconnect.".to_string());
+    }
+
+    let http = build_http_client()?;
+    let user_agent = format_oauth_user_agent(cid, contact_info);
+    let url = format!("{CHARACTER_URL_BASE}/{}", urlencoding::encode(char_name));
+
+    let resp = http
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, &user_agent)
+        .bearer_auth(&token.access_token)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch character details: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        return Err(format!("GGG OAuth character detail request failed with HTTP {status}."));
+    }
+
+    let body: CharacterDetailResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse GGG OAuth character detail: {e}"))?;
+
+    let raw = body
+        .character
+        .ok_or_else(|| format!("Character '{char_name}' not returned by GGG API."))?;
+
+    let equipment_slice = if !raw.equipment.is_empty() {
+        &raw.equipment
+    } else {
+        &raw.items
+    };
+    let item_set = convert_ggg_equipment_to_item_set(&raw.name, equipment_slice);
+
+    let summary = OAuthCharacterSummary {
+        id: if raw.id.is_empty() { raw.name.clone() } else { raw.id },
+        name: raw.name,
+        class_name: raw.class,
+        league: raw.league.unwrap_or_else(|| "Standard".to_string()),
+        level: raw.level,
+        current: raw.current,
+    };
+
+    Ok(OAuthCharacterGear { summary, item_set })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +899,36 @@ mod tests {
                 env!("CARGO_PKG_VERSION")
             )
         );
+    }
+
+    #[test]
+    fn converts_ggg_character_equipment_to_build_item_set() {
+        let items = vec![
+            serde_json::json!({
+                "id": "ring-1",
+                "inventoryId": "Ring",
+                "frameType": 2,
+                "name": "Storm Band",
+                "baseType": "Ruby Ring",
+                "ilvl": 82,
+                "implicitMods": ["+28% to Fire Resistance"],
+                "explicitMods": ["+72 to maximum Life", "+34% to Cold Resistance"]
+            }),
+            serde_json::json!({
+                "id": "flask-ignored",
+                "inventoryId": "Flask",
+                "frameType": 1,
+                "baseType": "Ultimate Life Flask"
+            }),
+        ];
+
+        let set = convert_ggg_equipment_to_item_set("WindRunner", &items);
+        assert_eq!(set.title, "Equipped: WindRunner");
+        assert_eq!(set.slots.len(), 1);
+        assert_eq!(set.slots[0].slot, "Ring 1");
+        assert_eq!(set.slots[0].name, "Storm Band");
+        assert_eq!(set.slots[0].base_type, "Ruby Ring");
+        assert!(set.slots[0].raw_text.contains("+72 to maximum Life"));
+        assert!(set.slots[0].raw_text.contains("+28% to Fire Resistance (implicit)"));
     }
 }

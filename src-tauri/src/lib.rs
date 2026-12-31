@@ -4,6 +4,7 @@ pub mod core;
 pub mod crafting;
 pub mod ggg_client;
 pub mod parser;
+pub mod session;
 pub mod valuation;
 
 pub use core::{clipboard_watcher, config, window_manager};
@@ -48,6 +49,7 @@ pub fn run() {
     let history = Arc::new(RwLock::new(core::history::load_history()));
     let build_library = Arc::new(RwLock::new(build_guide::load_library()));
     let zone_tracker = Arc::new(RwLock::new(build_guide::ZoneTrackerState::default()));
+    let session = Arc::new(RwLock::new(session::load_session(&initial_cfg.league)));
 
     let state = AppState {
         config: Arc::clone(&config),
@@ -56,6 +58,7 @@ pub fn run() {
         trade_client: Arc::clone(&trade_client),
         build_library: Arc::clone(&build_library),
         zone_tracker: Arc::clone(&zone_tracker),
+        session: Arc::clone(&session),
     };
 
     let config_for_events = Arc::clone(&config);
@@ -163,10 +166,10 @@ pub fn run() {
             }
 
             // Start passive read-only clipboard watcher.
-            spawn_clipboard_watcher(handle.clone(), clipboard_enabled, Arc::clone(&config), history, trade_client);
+            spawn_clipboard_watcher(handle.clone(), clipboard_enabled, Arc::clone(&config), history, Arc::clone(&trade_client));
 
-            // Start optional passive shared read-only Client.txt zone tracker.
-            build_guide::spawn_client_log_watcher(handle, config, zone_tracker);
+            // Start optional passive shared read-only Client.txt zone & session tracker.
+            build_guide::spawn_client_log_watcher(handle, config, zone_tracker, session, trade_client);
 
             Ok(())
         })
@@ -185,6 +188,7 @@ pub fn run() {
             commands::trade::set_currency_rates,
             commands::trade::refresh_currency_rates,
             commands::trade::lookup_economy_price,
+            commands::trade::get_economy_snapshot,
             commands::stash::scan_public_stash,
             commands::stash::load_stash_valuation_state,
             commands::stash::save_stash_valuation_state,
@@ -220,6 +224,14 @@ pub fn run() {
             commands::build_guide::load_passive_tree_data,
             commands::build_guide::compare_item_with_active_build,
             commands::build_guide::evaluate_waystone_safety,
+            commands::build_guide::fetch_oauth_characters,
+            commands::build_guide::sync_oauth_character_to_build,
+            commands::session::get_session_state,
+            commands::session::start_new_session,
+            commands::session::set_session_stash_baseline,
+            commands::session::update_session_stash_total,
+            commands::session::update_sale_status,
+            commands::session::clear_session_sales,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {

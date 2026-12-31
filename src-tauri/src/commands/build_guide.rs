@@ -241,3 +241,104 @@ pub async fn evaluate_waystone_safety(
         &cfg.waystone_hazard_profile,
     ))
 }
+
+#[tauri::command]
+pub async fn fetch_oauth_characters(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::ggg_client::oauth::OAuthCharacterSummary>, String> {
+    let (client_id, contact) = {
+        let cfg = state.config.read().await;
+        (cfg.oauth_client_id.clone(), cfg.contact_info.clone())
+    };
+    crate::ggg_client::oauth::fetch_oauth_characters(&client_id, &contact).await
+}
+
+#[tauri::command]
+pub async fn sync_oauth_character_to_build(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    character_name: String,
+    mode: Option<String>,
+) -> Result<BuildLibraryState, String> {
+    let (client_id, contact) = {
+        let cfg = state.config.read().await;
+        (cfg.oauth_client_id.clone(), cfg.contact_info.clone())
+    };
+
+    let gear = crate::ggg_client::oauth::fetch_oauth_character_gear(
+        &character_name,
+        &client_id,
+        &contact,
+    )
+    .await?;
+
+    let create_new = mode.as_deref() == Some("new_build");
+    let snapshot = {
+        let mut lib = state.build_library.write().await;
+        let active_idx = if !create_new {
+            lib.active_build_id
+                .as_deref()
+                .and_then(|id| lib.builds.iter().position(|b| b.id == id))
+                .or_else(|| if lib.builds.is_empty() { None } else { Some(0) })
+        } else {
+            None
+        };
+
+        if let Some(idx) = active_idx {
+            let entry = &mut lib.builds[idx];
+            if let Some(existing) = entry
+                .build
+                .item_sets
+                .iter_mut()
+                .find(|s| s.id == gear.item_set.id)
+            {
+                *existing = gear.item_set.clone();
+            } else {
+                entry.build.item_sets.insert(0, gear.item_set.clone());
+            }
+            entry.build.active_item_set_id = Some(gear.item_set.id.clone());
+        } else {
+            let title = format!(
+                "{} ({} Lv {})",
+                gear.summary.name, gear.summary.class_name, gear.summary.level
+            );
+            let new_build = crate::build_guide::models::Pob2Build {
+                summary: crate::build_guide::models::BuildSummary {
+                    class_name: gear.summary.class_name.clone(),
+                    ascend_class_name: gear.summary.class_name.clone(),
+                    level: gear.summary.level,
+                    ..Default::default()
+                },
+                skill_sets: Vec::new(),
+                active_skill_set_id: None,
+                tree_specs: Vec::new(),
+                active_tree_spec: 0,
+                active_item_set_id: Some(gear.item_set.id.clone()),
+                item_sets: vec![gear.item_set],
+                notes: format!(
+                    "Synced directly from GGG OAuth 2.1 ({} — {}).",
+                    gear.summary.name, gear.summary.league
+                ),
+                source_format: "oauth-character".to_string(),
+                source_name: Some(gear.summary.name.clone()),
+            };
+            let entry = SavedBuildEntry {
+                id: build_id_from_seed(&title),
+                title,
+                imported_at: chrono::Utc::now().to_rfc3339(),
+                build: new_build,
+                completed_milestones: Vec::new(),
+            };
+            lib.active_build_id = Some(entry.id.clone());
+            lib.builds.insert(0, entry);
+            lib.builds.truncate(20);
+        }
+        lib.clone()
+    };
+
+    if let Err(err) = save_library(&snapshot) {
+        eprintln!("[build_guide] failed to persist synced OAuth character: {err}");
+    }
+    let _ = app.emit(EVENT_BUILD_LIBRARY_UPDATED, &snapshot);
+    Ok(snapshot)
+}

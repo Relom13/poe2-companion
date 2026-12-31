@@ -16,6 +16,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
 } from "lucide-react";
 import {
   api,
@@ -27,6 +28,7 @@ import type {
   AppConfig,
   BuildLibraryState,
   CampaignMilestone,
+  OAuthCharacterSummary,
   SavedBuildEntry,
   ZoneTrackerState,
 } from "../../core/types";
@@ -64,6 +66,10 @@ export function BuildGuideTab({ config, onConfigPatch }: Props) {
   const [importCode, setImportCode] = useState("");
   const [importTitle, setImportTitle] = useState("");
   const [importing, setImporting] = useState(false);
+  const [oauthSyncOpen, setOauthSyncOpen] = useState(false);
+  const [oauthLoadingChars, setOauthLoadingChars] = useState(false);
+  const [oauthSyncingChar, setOauthSyncingChar] = useState<string | null>(null);
+  const [oauthCharacters, setOauthCharacters] = useState<OAuthCharacterSummary[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -103,6 +109,46 @@ export function BuildGuideTab({ config, onConfigPatch }: Props) {
       unlistenZone.then((fn) => fn());
     };
   }, []);
+
+  const handleOpenOauthSync = async () => {
+    const nextOpen = !oauthSyncOpen;
+    setOauthSyncOpen(nextOpen);
+    if (!nextOpen) return;
+    setOauthLoadingChars(true);
+    setErrorMsg(null);
+    try {
+      const chars = await api.fetchOauthCharacters();
+      setOauthCharacters(chars);
+    } catch (err) {
+      setErrorMsg(String(err));
+      setOauthCharacters([]);
+    } finally {
+      setOauthLoadingChars(false);
+    }
+  };
+
+  const handleSyncCharacter = async (
+    charName: string,
+    mode: "merge_active" | "new_build"
+  ) => {
+    setOauthSyncingChar(charName);
+    setErrorMsg(null);
+    try {
+      const updated = await api.syncOauthCharacterToBuild(charName, mode);
+      setLibrary(updated);
+      setSubTab("gear");
+      setOauthSyncOpen(false);
+      flashStatus(
+        mode === "merge_active"
+          ? `Synced ${charName}'s equipped gear into active build (Upgrade Checker now compares against your live gear).`
+          : `Imported ${charName} as a new build entry.`
+      );
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setOauthSyncingChar(null);
+    }
+  };
 
   const activeBuild: SavedBuildEntry | null = useMemo(() => {
     if (library.builds.length === 0) return null;
@@ -283,6 +329,14 @@ export function BuildGuideTab({ config, onConfigPatch }: Props) {
           </button>
           <button
             type="button"
+            onClick={handleOpenOauthSync}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-950/50 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-900/50 cursor-pointer"
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>Sync Character (OAuth)</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleImport(SAMPLE_POB2_XML, "Sample: Lightning Arrow Deadeye")}
             disabled={importing}
             className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs text-stone-300 hover:border-indigo-500/40 hover:text-indigo-200 cursor-pointer"
@@ -311,6 +365,76 @@ export function BuildGuideTab({ config, onConfigPatch }: Props) {
       {statusMsg && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-200">
           {statusMsg}
+        </div>
+      )}
+
+      {/* OAuth 2.1 Character Sync Panel */}
+      {oauthSyncOpen && (
+        <div className="rounded-2xl border border-sky-500/30 bg-stone-900/60 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                Sync Live Character Gear via Official GGG OAuth 2.1
+              </h3>
+              <p className="mt-0.5 text-[11px] text-stone-400">
+                Imports your equipped gear so the Build Upgrade Checker compares copied items directly against your real character.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOauthSyncOpen(false)}
+              className="text-[11px] text-stone-400 hover:text-stone-200 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {oauthLoadingChars ? (
+            <div className="text-xs text-stone-400">Fetching characters from GGG OAuth API...</div>
+          ) : oauthCharacters.length === 0 ? (
+            <div className="text-xs text-stone-400">
+              No characters loaded. Make sure you connected GGG OAuth 2.1 in <strong>Settings</strong> (with <code className="text-stone-300">account:characters</code> scope).
+            </div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {oauthCharacters.map((ch) => (
+                <div
+                  key={ch.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-stone-100">
+                      {ch.name}{" "}
+                      <span className="font-normal text-stone-400">
+                        Lv {ch.level} {ch.className}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-stone-500">{ch.league}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {activeBuild && (
+                      <button
+                        type="button"
+                        disabled={oauthSyncingChar !== null}
+                        onClick={() => handleSyncCharacter(ch.name, "merge_active")}
+                        className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-900/60 disabled:opacity-40 cursor-pointer"
+                      >
+                        {oauthSyncingChar === ch.name ? "Syncing..." : "Use as Gear"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={oauthSyncingChar !== null}
+                      onClick={() => handleSyncCharacter(ch.name, "new_build")}
+                      className="rounded border border-stone-700 bg-stone-900 px-2 py-1 text-[11px] text-stone-300 hover:border-amber-500/40 disabled:opacity-40 cursor-pointer"
+                    >
+                      New Build
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

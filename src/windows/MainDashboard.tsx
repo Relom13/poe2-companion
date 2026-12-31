@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Archive,
   ClipboardPaste,
+  Coins,
   Compass,
   Hammer,
   History,
@@ -30,6 +32,8 @@ import {
 } from "../features/stash-valuator/utils/stashSync";
 import { CraftingTab } from "../features/crafting/CraftingTab";
 import { BuildGuideTab } from "../features/build-guide/BuildGuideTab";
+import { SessionTab } from "../features/session/SessionTab";
+import { EconomyTab } from "../features/economy/EconomyTab";
 import { HistoryTab } from "../features/history/HistoryTab";
 import { SettingsTab } from "../features/settings/SettingsTab";
 import type {
@@ -42,7 +46,7 @@ import type {
   StashValuationResponse,
 } from "../core/types";
 
-type TabId = "price" | "stash" | "craft" | "build" | "history" | "settings";
+type TabId = "price" | "stash" | "craft" | "build" | "session" | "economy" | "history" | "settings";
 
 export function MainDashboard() {
   const [tab, setTab] = useState<TabId>("price");
@@ -341,6 +345,7 @@ export function MainDashboard() {
       setStashScannedAt(new Date().toISOString());
       setStashResult(res);
       setRateLimit(res.rateLimit);
+      api.updateSessionStashTotal(res.totalEstimatedExalted).catch(() => {});
     } catch (err) {
       setErrorMsg(String(err));
       api.getRateLimitStatus().then(setRateLimit).catch(() => {});
@@ -365,6 +370,23 @@ export function MainDashboard() {
     await api.clearHistory();
     setHistory([]);
   };
+
+  const currentStashExalted = useMemo(() => {
+    if (!stashResult) return null;
+    let total = 0;
+    for (const entry of stashResult.items) {
+      const live = stashLivePrices[entry.listingId];
+      if (live && Number.isFinite(live.recommendedExalted)) {
+        total += live.recommendedExalted;
+      } else if (
+        entry.estimatedTotalExalted != null &&
+        Number.isFinite(entry.estimatedTotalExalted)
+      ) {
+        total += entry.estimatedTotalExalted;
+      }
+    }
+    return Math.round(total * 100) / 100;
+  }, [stashResult, stashLivePrices]);
 
   return (
     <div className="flex h-screen flex-col bg-surface text-on-surface select-none">
@@ -425,7 +447,9 @@ export function MainDashboard() {
             <NavButton active={tab === "price"} onClick={() => setTab("price")} icon={Search} label="Price Checker" />
             <NavButton active={tab === "stash"} onClick={() => setTab("stash")} icon={Archive} label="Stash Valuator" />
             <NavButton active={tab === "craft"} onClick={() => setTab("craft")} icon={Hammer} label="Crafting" />
-            <NavButton active={tab === "build"} onClick={() => setTab("build")} icon={Compass} label="Build Guide" badge="New" />
+            <NavButton active={tab === "build"} onClick={() => setTab("build")} icon={Compass} label="Build Guide" />
+            <NavButton active={tab === "session"} onClick={() => setTab("session")} icon={Activity} label="Session & Sales" badge="New" />
+            <NavButton active={tab === "economy"} onClick={() => setTab("economy")} icon={Coins} label="Economy" badge="New" />
             <NavButton active={tab === "history"} onClick={() => setTab("history")} icon={History} label={`History (${history.length})`} />
             <NavButton active={tab === "settings"} onClick={() => setTab("settings")} icon={Settings} label="Settings" />
           </nav>
@@ -546,6 +570,23 @@ export function MainDashboard() {
           )}
           {tab === "build" && (
             <BuildGuideTab config={config} onConfigPatch={handleConfigPatch} />
+          )}
+
+          {tab === "session" && (
+            <SessionTab
+              league={config?.league ?? "Standard"}
+              currencyRates={currencyRates}
+              currentStashExalted={currentStashExalted}
+              clientLogEnabled={config?.clientLogEnabled ?? false}
+            />
+          )}
+
+          {tab === "economy" && (
+            <EconomyTab
+              league={config?.league ?? "Standard"}
+              currencyRates={currencyRates}
+              onRefreshRates={handleRefreshRates}
+            />
           )}
 
           {tab === "history" && (
