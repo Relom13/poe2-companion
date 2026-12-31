@@ -29,6 +29,7 @@ export interface AppConfig {
   sessionPriceFilterAmount?: number | null;
   sessionPriceFilterCurrency?: string;
   sessionAutoSyncOnHideout?: boolean;
+  sessionCoreCurrencyOnly?: boolean;
 }
 
 export interface RateRule {

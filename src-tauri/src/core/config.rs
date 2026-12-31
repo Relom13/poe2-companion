@@ -58,6 +58,8 @@ pub struct AppConfig {
     pub session_price_filter_currency: String,
     #[serde(default)]
     pub session_auto_sync_on_hideout: bool,
+    #[serde(default)]
+    pub session_core_currency_only: bool,
 }
 
 fn default_session_price_currency() -> String {
@@ -100,6 +102,7 @@ impl Default for AppConfig {
             session_price_filter_amount: None,
             session_price_filter_currency: default_session_price_currency(),
             session_auto_sync_on_hideout: false,
+            session_core_currency_only: false,
         }
     }
 }

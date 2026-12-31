@@ -52,13 +52,13 @@ impl StatDictionary {
     ) -> Option<&TradeStatEntry> {
         let key = canonical_template(normalized_text);
         let preferred_buckets: &[&str] = match kind {
-            ModifierKind::Implicit => &["implicit", "explicit"],
+            ModifierKind::Implicit => &["implicit", "enchant", "explicit"],
             ModifierKind::Enchant => &["enchant", "implicit", "explicit"],
             ModifierKind::Rune => &["rune", "enchant", "explicit"],
             ModifierKind::Fractured => &["fractured", "explicit"],
             ModifierKind::Desecrated => &["desecrated", "explicit"],
             ModifierKind::Crafted => &["crafted", "explicit"],
-            _ => &["explicit", "fractured", "desecrated", "implicit"],
+            _ => &["explicit", "fractured", "desecrated", "implicit", "enchant", "rune"],
         };
 
         let local_key = if key.ends_with(" (local)") {
@@ -385,5 +385,21 @@ mod tests {
             .lookup_pseudo("total elemental resistance")
             .expect("should match pseudo");
         assert_eq!(found.id, "pseudo.exact");
+    }
+
+    #[test]
+    fn matches_enchant_only_unique_or_corrupted_stat_from_explicit_mod() {
+        let cats = vec![TradeStatCategory {
+            id: "enchant".to_string(),
+            label: "Enchant".to_string(),
+            entries: vec![TradeStatEntry {
+                id: "enchant.stat_762600725".to_string(),
+                text: "# Life gained when you Block".to_string(),
+                stat_type: "enchant".to_string(),
+            }],
+        }];
+        let dict = StatDictionary::from_categories(&cats);
+        let found = dict.lookup(&ModifierKind::Explicit, "# Life gained when you Block");
+        assert_eq!(found.map(|e| e.id.as_str()), Some("enchant.stat_762600725"));
     }
 }

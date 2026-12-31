@@ -93,7 +93,8 @@ pub fn spawn_clipboard_watcher(
                 }
             };
 
-            if current_seq.is_some() {
+            let has_os_seq = current_seq.is_some();
+            if has_os_seq {
                 last_seq = current_seq;
             }
 
@@ -102,7 +103,10 @@ pub fn spawn_clipboard_watcher(
             }
 
             let current_hash = hash_str(&text);
-            if current_hash == last_hash {
+            // On Windows, `GetClipboardSequenceNumber()` already guarantees a fresh OS copy
+            // occurred (`current_seq != last_seq`), so re-copying the exact same item after
+            // hiding the overlay MUST re-trigger the overlay instead of being skipped.
+            if !has_os_seq && current_hash == last_hash {
                 continue;
             }
             last_hash = current_hash;

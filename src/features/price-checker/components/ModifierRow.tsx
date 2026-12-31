@@ -55,7 +55,7 @@ export function ModifierRow({ modifier, selection, plan, onChange, compact = fal
         title={
           canFilter
             ? `Filter by ${modifier.tradeStatId}`
-            : "Sync Trade2 Stats in Settings to enable exact stat filter matching"
+            : "No matching Trade2 stat filter found (click Sync Trade2 Data in the sidebar if stats are not synced)"
         }
         className="h-3.5 w-3.5 accent-amber-500 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed shrink-0"
       />

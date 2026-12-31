@@ -2,7 +2,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use super::AppState;
-use crate::ggg_client::trade2::StashPriceFilter;
 use crate::ggg_client::RateLimitSnapshot;
 use crate::session::{save_session, SaleStatus, SessionState, EVENT_SESSION_UPDATED};
 
@@ -119,20 +118,27 @@ pub async fn clear_session_sales(
     Ok(snapshot)
 }
 
+fn is_core_currency_item(name: &str, base_type: &str) -> bool {
+    let check = |s: &str| {
+        let lower = s.trim().to_ascii_lowercase();
+        matches!(lower.as_str(), "exalted orb" | "divine orb" | "chaos orb")
+    };
+    check(name) || check(base_type)
+}
+
 #[tauri::command]
 pub async fn scan_session_tracked_tab(
     app: AppHandle,
     state: State<'_, AppState>,
     set_as_baseline: Option<bool>,
 ) -> Result<SessionStashScanResult, String> {
-    let (league, account_name, tracked_tab, price_amount, price_currency) = {
+    let (league, account_name, tracked_tab, core_currency_only) = {
         let cfg = state.config.read().await;
         (
             cfg.league.clone(),
             cfg.account_name.clone(),
             cfg.session_tracked_tab.trim().to_string(),
-            cfg.session_price_filter_amount,
-            cfg.session_price_filter_currency.trim().to_string(),
+            cfg.session_core_currency_only,
         )
     };
 
@@ -140,19 +146,11 @@ pub async fn scan_session_tracked_tab(
         return Err("Set your PoE 2 Account Name (Name#1234) in Stash Valuator or Settings first.".to_string());
     }
 
-    let price_filter = match price_amount {
-        Some(amt) if amt.is_finite() && amt > 0.0 && !price_currency.is_empty() => {
-            Some(StashPriceFilter {
-                amount: amt,
-                currency: price_currency,
-            })
-        }
-        _ => None,
-    };
-
+    // Anonymous GGG Trade2 queries reject combining `account` + `price` filters with HTTP 400
+    // ("Query is too complex"). Query by `account` only and filter by tab/currency locally.
     let scan = state
         .trade_client
-        .scan_public_stash(league, account_name, 120, price_filter)
+        .scan_public_stash(league, account_name, 120, None)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -160,6 +158,11 @@ pub async fn scan_session_tracked_tab(
     let mut total_exalted = 0.0f64;
     for item in &scan.items {
         if !tracked_tab.is_empty() && !item.stash_name.eq_ignore_ascii_case(&tracked_tab) {
+            continue;
+        }
+        if core_currency_only
+            && !is_core_currency_item(&item.parsed_item.name, &item.parsed_item.base_type)
+        {
             continue;
         }
         matched_count += 1;

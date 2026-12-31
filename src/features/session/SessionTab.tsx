@@ -74,12 +74,6 @@ export function SessionTab({
   const [trackedTabDraft, setTrackedTabDraft] = useState<string>(
     config?.sessionTrackedTab ?? ""
   );
-  const [priceAmountDraft, setPriceAmountDraft] = useState<string>(
-    config?.sessionPriceFilterAmount != null ? String(config.sessionPriceFilterAmount) : ""
-  );
-  const [priceCurrencyDraft, setPriceCurrencyDraft] = useState<string>(
-    config?.sessionPriceFilterCurrency ?? "mirror"
-  );
   const [scanningTab, setScanningTab] = useState(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [knownTabs, setKnownTabs] = useState<string[]>(availableStashTabs);
@@ -92,15 +86,7 @@ export function SessionTab({
 
   useEffect(() => {
     setTrackedTabDraft(config?.sessionTrackedTab ?? "");
-    setPriceAmountDraft(
-      config?.sessionPriceFilterAmount != null ? String(config.sessionPriceFilterAmount) : ""
-    );
-    setPriceCurrencyDraft(config?.sessionPriceFilterCurrency ?? "mirror");
-  }, [
-    config?.sessionTrackedTab,
-    config?.sessionPriceFilterAmount,
-    config?.sessionPriceFilterCurrency,
-  ]);
+  }, [config?.sessionTrackedTab]);
 
   useEffect(() => {
     if (availableStashTabs.length > 0) {
@@ -160,22 +146,8 @@ export function SessionTab({
   }, [session?.currentRun?.zone, session?.currentRun?.enteredAt, config?.sessionAutoSyncOnHideout, handleScanTrackedTab]);
 
   const handleSaveTrackingConfig = () => {
-    const parsedAmt = Number.parseFloat(priceAmountDraft);
     onConfigPatch({
       sessionTrackedTab: trackedTabDraft.trim(),
-      sessionPriceFilterAmount:
-        Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : null,
-      sessionPriceFilterCurrency: priceCurrencyDraft || "mirror",
-    });
-  };
-
-  const handleApply999MirrorPreset = () => {
-    setPriceAmountDraft("999");
-    setPriceCurrencyDraft("mirror");
-    onConfigPatch({
-      sessionTrackedTab: trackedTabDraft.trim(),
-      sessionPriceFilterAmount: 999,
-      sessionPriceFilterCurrency: "mirror",
     });
   };
 
@@ -503,8 +475,8 @@ export function SessionTab({
             </div>
           )}
 
-          {/* Tracked Tab & Optional Exact-Price Filter */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-stone-800/80 pt-2.5">
+          {/* Tracked Tab & Local Core-Currency Filter */}
+          <div className="flex flex-wrap items-center gap-3 border-t border-stone-800/80 pt-2.5">
             <label className="flex items-center gap-1.5 text-[11px] text-stone-400">
               <span>Tab name:</span>
               <input
@@ -514,7 +486,7 @@ export function SessionTab({
                 onChange={(e) => setTrackedTabDraft(e.target.value)}
                 onBlur={handleSaveTrackingConfig}
                 placeholder="All public tabs (e.g. Currency)"
-                className="w-44 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-100 placeholder:text-stone-500"
+                className="w-48 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-100 placeholder:text-stone-500"
               />
               <datalist id="session-known-stash-tabs">
                 {knownTabs.map((t) => (
@@ -523,48 +495,17 @@ export function SessionTab({
               </datalist>
             </label>
 
-            <label className="flex items-center gap-1 text-[11px] text-stone-400">
-              <span>Exact price filter:</span>
+            <label className="flex items-center gap-1.5 text-[11px] text-stone-300 cursor-pointer">
               <input
-                type="number"
-                min={0}
-                step="any"
-                value={priceAmountDraft}
-                onChange={(e) => setPriceAmountDraft(e.target.value)}
-                onBlur={handleSaveTrackingConfig}
-                placeholder="Optional (999)"
-                className="w-24 rounded border border-stone-700 bg-stone-950 px-2 py-1 font-mono text-[11px] text-stone-100 placeholder:text-stone-500"
+                type="checkbox"
+                checked={config?.sessionCoreCurrencyOnly ?? false}
+                onChange={(e) =>
+                  onConfigPatch({ sessionCoreCurrencyOnly: e.target.checked })
+                }
+                className="accent-amber-500"
               />
-              <select
-                value={priceCurrencyDraft}
-                onChange={(e) => {
-                  const nextCur = e.target.value;
-                  setPriceCurrencyDraft(nextCur);
-                  const parsedAmt = Number.parseFloat(priceAmountDraft);
-                  onConfigPatch({
-                    sessionTrackedTab: trackedTabDraft.trim(),
-                    sessionPriceFilterAmount:
-                      Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : null,
-                    sessionPriceFilterCurrency: nextCur,
-                  });
-                }}
-                className="rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px] text-stone-200"
-              >
-                <option value="mirror">mirror</option>
-                <option value="divine">divine</option>
-                <option value="exalted">exalted</option>
-                <option value="chaos">chaos</option>
-              </select>
+              <span>Only Exalted / Divine / Chaos</span>
             </label>
-
-            <button
-              type="button"
-              onClick={handleApply999MirrorPreset}
-              title="Set your Currency Tab to Public -> Exact Price on All Items -> 999 Mirror in-game to isolate it cleanly"
-              className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[10px] text-stone-300 hover:border-amber-500/40 cursor-pointer"
-            >
-              Preset: 999 Mirror
-            </button>
 
             <label className="ml-auto flex items-center gap-1.5 text-[11px] text-stone-300 cursor-pointer">
               <input
@@ -582,7 +523,7 @@ export function SessionTab({
           {/* Manual override */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-800/80 pt-2">
             <span className="text-[10px] text-stone-500">
-              Tip: set your Currency Tab to Public → Exact Price <code className="text-stone-400">999 Mirror</code> to scan only that tab without whispers (real Exalted value is computed from poe2scout).
+              Set your Currency Tab to Public in-game (no price needed, or a high price so nobody whispers), type its exact name above, and filter to Exalted / Divine / Chaos locally.
             </span>
             <div className="flex items-center gap-1">
               <input
