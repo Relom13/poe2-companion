@@ -56,6 +56,39 @@ pub(crate) fn is_flat_attack_damage_mod(m: &ParsedModifier) -> Option<f64> {
     }
 }
 
+pub(crate) fn is_damage_as_extra_mod(m: &ParsedModifier) -> Option<f64> {
+    let norm = m.normalized_text.to_ascii_lowercase();
+    if norm.contains("damage as extra") && !norm.contains("enemies") && !norm.contains("monsters") {
+        m.primary_value
+    } else {
+        None
+    }
+}
+
+pub(crate) fn is_caster_increased_damage_mod(m: &ParsedModifier) -> Option<f64> {
+    let norm = m.normalized_text.to_ascii_lowercase();
+    if norm.contains("with attacks")
+        || norm.contains("with bow")
+        || norm.contains("minion")
+        || norm.contains("ally")
+        || norm.contains("allies")
+        || norm.contains("presence")
+    {
+        return None;
+    }
+    if norm.contains("increased spell damage")
+        || norm.contains("increased fire damage")
+        || norm.contains("increased cold damage")
+        || norm.contains("increased lightning damage")
+        || norm.contains("increased chaos damage")
+        || norm.contains("increased elemental damage")
+    {
+        m.primary_value
+    } else {
+        None
+    }
+}
+
 pub(crate) fn is_attribute_mod(m: &ParsedModifier) -> Option<f64> {
     let norm = m.normalized_text.to_ascii_lowercase();
     let val = m.primary_value?;

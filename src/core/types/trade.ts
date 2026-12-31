@@ -67,6 +67,8 @@ export interface LocalScoringProfile {
   totalChaosRes: number;
   totalAttributes: number;
   totalFlatAttackDamage?: number;
+  totalDamageAsExtra?: number;
+  totalCasterIncreasedDamage?: number;
   totalDps: number | null;
   armour: number | null;
   evasion: number | null;

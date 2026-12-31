@@ -5,7 +5,8 @@ use crate::valuation::corruption_advisor::CorruptionPotentialReport;
 
 use super::mod_scoring::{
     auto_price_unit_weight, estimate_20q_dps, is_attribute_mod, is_boss_variant_unique,
-    is_chaos_res_mod, is_dead_or_filler_mod, is_elemental_res_mod, is_exact_breakpoint_mod,
+    is_caster_increased_damage_mod, is_chaos_res_mod, is_damage_as_extra_mod,
+    is_dead_or_filler_mod, is_elemental_res_mod, is_exact_breakpoint_mod,
     is_flat_attack_damage_mod, is_local_defence_mod, is_local_weapon_damage_mod,
     is_variant_defining_mod, rare_mod_priority_score, recommended_min_for_mod, score_tablet_mod,
     score_waystone_mod,
@@ -301,14 +302,27 @@ pub fn build_smart_filter_plan(
         _ => {}
     }
 
-    // 3. Pseudo / Weighted Resistance, Attribute & Flat Attack Damage Calculation (for Rare items)
+    // 3. Pseudo / Weighted Resistance, Attribute, Flat Attack, Extra & Caster Damage Calculation (for Rare items)
     let mut total_elemental_res = 0.0;
     let mut total_chaos_res = 0.0;
     let mut total_attributes = 0.0;
     let mut total_flat_attack_damage = 0.0;
+    let mut total_damage_as_extra = 0.0;
+    let mut total_caster_increased_damage = 0.0;
     let mut ele_res_mod_count = 0usize;
+    let mut attr_mod_count = 0usize;
+    let mut strongest_attr_mod: Option<(usize, f64)> = None;
     let mut flat_attack_dmg_mod_count = 0usize;
     let mut strongest_flat_attack_mod: Option<(usize, f64)> = None;
+    let mut extra_dmg_mod_count = 0usize;
+    let mut strongest_extra_dmg_mod: Option<(usize, f64)> = None;
+    let mut caster_inc_dmg_mod_count = 0usize;
+    let mut strongest_caster_inc_dmg_mod: Option<(usize, f64)> = None;
+
+    let item_class_lower = item.item_class.to_ascii_lowercase();
+    let is_caster_damage_slot = archetype == ItemArchetype::RareCasterWeapon
+        || item_class_lower.contains("foci")
+        || item_class_lower.contains("focus");
 
     if item.rarity == ItemRarity::Rare {
         for (idx, m) in item.modifiers.iter().enumerate() {
@@ -323,6 +337,13 @@ pub fn build_smart_filter_plan(
             }
             if let Some(attr) = is_attribute_mod(m) {
                 total_attributes += attr;
+                attr_mod_count += 1;
+                if strongest_attr_mod
+                    .map(|(_, best)| attr > best)
+                    .unwrap_or(true)
+                {
+                    strongest_attr_mod = Some((idx, attr));
+                }
             }
             if let Some(flat_dmg) = is_flat_attack_damage_mod(m) {
                 total_flat_attack_damage += flat_dmg;
@@ -334,9 +355,34 @@ pub fn build_smart_filter_plan(
                     strongest_flat_attack_mod = Some((idx, flat_dmg));
                 }
             }
+            if let Some(extra_dmg) = is_damage_as_extra_mod(m) {
+                total_damage_as_extra += extra_dmg;
+                extra_dmg_mod_count += 1;
+                if strongest_extra_dmg_mod
+                    .map(|(_, best)| extra_dmg > best)
+                    .unwrap_or(true)
+                {
+                    strongest_extra_dmg_mod = Some((idx, extra_dmg));
+                }
+            }
+            if is_caster_damage_slot {
+                if let Some(caster_inc) = is_caster_increased_damage_mod(m) {
+                    total_caster_increased_damage += caster_inc;
+                    caster_inc_dmg_mod_count += 1;
+                    if strongest_caster_inc_dmg_mod
+                        .map(|(_, best)| caster_inc > best)
+                        .unwrap_or(true)
+                    {
+                        strongest_caster_inc_dmg_mod = Some((idx, caster_inc));
+                    }
+                }
+            }
         }
     }
+    let strongest_attr_idx = strongest_attr_mod.map(|(idx, _)| idx);
     let strongest_flat_attack_idx = strongest_flat_attack_mod.map(|(idx, _)| idx);
+    let strongest_extra_dmg_idx = strongest_extra_dmg_mod.map(|(idx, _)| idx);
+    let strongest_caster_inc_dmg_idx = strongest_caster_inc_dmg_mod.map(|(idx, _)| idx);
 
     // Populate ALL 4 elemental resistance stat IDs from StatDictionary so the weighted fallback
     // matches ANY elemental combination (Fire/Cold/Lightning/All), not just the elements on this item!
@@ -397,6 +443,31 @@ pub fn build_smart_filter_plan(
         && !use_pseudo_flat_attack_damage
         && flat_attack_dmg_mod_count >= 2;
 
+    // Resolve official pseudo total attributes ID if available in synced Trade2 StatDictionary.
+    let pseudo_attributes_stat_id = stat_dict
+        .lookup_pseudo("total to attributes")
+        .map(|e| e.id.clone());
+
+    let use_pseudo_attributes = item.rarity == ItemRarity::Rare
+        && attr_mod_count >= 2
+        && total_attributes >= 35.0
+        && pseudo_attributes_stat_id.is_some();
+
+    let pseudo_attributes_min = if use_pseudo_attributes {
+        Some((total_attributes * 0.85).floor())
+    } else {
+        None
+    };
+
+    let cap_secondary_attr_mods = item.rarity == ItemRarity::Rare
+        && !use_pseudo_attributes
+        && attr_mod_count >= 2;
+
+    let cap_secondary_extra_dmg_mods = item.rarity == ItemRarity::Rare && extra_dmg_mod_count >= 2;
+
+    let cap_secondary_caster_inc_dmg_mods =
+        item.rarity == ItemRarity::Rare && is_caster_damage_slot && caster_inc_dmg_mod_count >= 2;
+
     // 4. Per-Modifier Filter Recommendations
     let active_weapon_dps = min_total_dps.is_some() || min_physical_dps.is_some();
     let active_defence_total =
@@ -449,6 +520,27 @@ pub fn build_smart_filter_plan(
                 if cap_secondary_flat_attack_mods
                     && is_flat_attack_damage_mod(m).is_some()
                     && strongest_flat_attack_idx != Some(idx)
+                {
+                    continue;
+                }
+                if use_pseudo_attributes && is_attribute_mod(m).is_some() {
+                    continue;
+                }
+                if cap_secondary_attr_mods
+                    && is_attribute_mod(m).is_some()
+                    && strongest_attr_idx != Some(idx)
+                {
+                    continue;
+                }
+                if cap_secondary_extra_dmg_mods
+                    && is_damage_as_extra_mod(m).is_some()
+                    && strongest_extra_dmg_idx != Some(idx)
+                {
+                    continue;
+                }
+                if cap_secondary_caster_inc_dmg_mods
+                    && is_caster_increased_damage_mod(m).is_some()
+                    && strongest_caster_inc_dmg_idx != Some(idx)
                 {
                     continue;
                 }
@@ -565,6 +657,29 @@ pub fn build_smart_filter_plan(
             && strongest_flat_attack_idx != Some(idx)
         {
             excluded_reason = Some("In Local Flat Dmg".to_string());
+        } else if !is_protected_fractured
+            && use_pseudo_attributes
+            && is_attribute_mod(m).is_some()
+        {
+            excluded_reason = Some("In Pseudo Attr".to_string());
+        } else if !is_protected_fractured
+            && cap_secondary_attr_mods
+            && is_attribute_mod(m).is_some()
+            && strongest_attr_idx != Some(idx)
+        {
+            excluded_reason = Some("In Local Attr".to_string());
+        } else if !is_protected_fractured
+            && cap_secondary_extra_dmg_mods
+            && is_damage_as_extra_mod(m).is_some()
+            && strongest_extra_dmg_idx != Some(idx)
+        {
+            excluded_reason = Some("In Local Extra Dmg".to_string());
+        } else if !is_protected_fractured
+            && cap_secondary_caster_inc_dmg_mods
+            && is_caster_increased_damage_mod(m).is_some()
+            && strongest_caster_inc_dmg_idx != Some(idx)
+        {
+            excluded_reason = Some("In Local Spell Dmg".to_string());
         } else if matches!(
             archetype,
             ItemArchetype::UniqueVariant | ItemArchetype::EndgameTablet | ItemArchetype::EndgameWaystone
@@ -845,10 +960,15 @@ pub fn build_smart_filter_plan(
         use_pseudo_flat_attack_damage,
         pseudo_flat_attack_damage_stat_id,
         pseudo_flat_attack_damage_min,
+        use_pseudo_attributes,
+        pseudo_attributes_stat_id,
+        pseudo_attributes_min,
         total_elemental_res,
         total_chaos_res,
         total_attributes,
         total_flat_attack_damage,
+        total_damage_as_extra,
+        total_caster_increased_damage,
         fallback_res_weights,
         modifier_plans,
         auto_price,
@@ -1453,5 +1573,112 @@ Adds 10 to 18 Physical Damage to Attacks
             );
         }
         assert!(sf2.modifier_plans[3].enabled);
+    }
+
+    #[test]
+    fn groups_caster_extra_damage_increased_spell_damage_and_attributes() {
+        let wand_raw = r#"Item Class: Wands
+Rarity: Rare
+Storm Song
+Attuned Wand
+--------
+Item Level: 81
+--------
++4 to Level of all Lightning Spell Skills
+85% increased Spell Damage
+65% increased Lightning Damage
+Gain 24% of Damage as Extra Cold Damage
+Gain 22% of Damage as Extra Lightning Damage
++30 to Intelligence
++28 to Dexterity"#;
+
+        let mut wand = parse_poe2_item(wand_raw).expect("valid wand");
+        let dict = StatDictionary::from_categories(&[
+            TradeStatCategory {
+                id: "explicit".to_string(),
+                label: "Explicit".to_string(),
+                entries: vec![
+                    TradeStatEntry {
+                        id: "explicit.skills".to_string(),
+                        text: "+# to Level of all Lightning Spell Skills".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.spell_dmg".to_string(),
+                        text: "#% increased Spell Damage".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.light_dmg".to_string(),
+                        text: "#% increased Lightning Damage".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.extra_cold".to_string(),
+                        text: "Gain #% of Damage as Extra Cold Damage".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.extra_light".to_string(),
+                        text: "Gain #% of Damage as Extra Lightning Damage".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.int".to_string(),
+                        text: "+# to Intelligence".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.dex".to_string(),
+                        text: "+# to Dexterity".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                ],
+            },
+            TradeStatCategory {
+                id: "pseudo".to_string(),
+                label: "Pseudo".to_string(),
+                entries: vec![TradeStatEntry {
+                    id: "pseudo.pseudo_total_attributes".to_string(),
+                    text: "+# total to Attributes".to_string(),
+                    stat_type: "pseudo".to_string(),
+                }],
+            },
+        ]);
+
+        dict.enrich_item(&mut wand);
+        crate::valuation::analyze_item(&mut wand, &dict);
+        let sf = wand.valuation.expect("val").smart_filters;
+
+        assert!((sf.total_caster_increased_damage - 150.0).abs() < 0.01);
+        assert!((sf.total_damage_as_extra - 46.0).abs() < 0.01);
+        assert!((sf.total_attributes - 58.0).abs() < 0.01);
+        assert!(sf.use_pseudo_attributes);
+        assert_eq!(
+            sf.pseudo_attributes_stat_id.as_deref(),
+            Some("pseudo.pseudo_total_attributes")
+        );
+        assert_eq!(sf.pseudo_attributes_min, Some(49.0));
+
+        // Breakpoint + strongest Spell Dmg + strongest Extra Dmg enabled; secondaries grouped locally
+        assert!(sf.modifier_plans[0].enabled); // +4 Skills
+        assert!(sf.modifier_plans[1].enabled); // 85% Spell Dmg
+        assert_eq!(
+            sf.modifier_plans[2].excluded_reason.as_deref(),
+            Some("In Local Spell Dmg")
+        );
+        assert!(sf.modifier_plans[3].enabled); // 24% Extra Cold
+        assert_eq!(
+            sf.modifier_plans[4].excluded_reason.as_deref(),
+            Some("In Local Extra Dmg")
+        );
+        assert_eq!(
+            sf.modifier_plans[5].excluded_reason.as_deref(),
+            Some("In Pseudo Attr")
+        );
+        assert_eq!(
+            sf.modifier_plans[6].excluded_reason.as_deref(),
+            Some("In Pseudo Attr")
+        );
     }
 }

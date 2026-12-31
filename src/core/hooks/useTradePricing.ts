@@ -46,6 +46,7 @@ const EMPTY_TOGGLES: SmartToggleState = {
   useMinSpirit: false,
   usePseudoRes: false,
   usePseudoFlatAttackDmg: false,
+  usePseudoAttr: false,
 };
 
 export interface UseTradePricingOptions {
@@ -204,6 +205,7 @@ export function useTradePricing({
           useMinSpirit: false,
           usePseudoRes: false,
           usePseudoFlatAttackDmg: false,
+          usePseudoAttr: false,
         }));
       } else if (nextPreset === "smart") {
         setToggles(initSmartToggles(item));

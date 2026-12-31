@@ -400,4 +400,54 @@ describe("shouldRunPermutationProbe & pickBetterProbeResponse", () => {
     expect(req.filters.some((f) => f.statId === "explicit.stat_cold_atk")).toBe(false);
     expect(req.localScoring?.totalFlatAttackDamage).toBe(32.5);
   });
+
+  it("wires pseudo attributes and passes extra/caster damage totals into localScoring", () => {
+    const item = makeRareGloves();
+    item.modifiers.push({
+      id: "m_str",
+      kind: "suffix",
+      text: "+30 to Strength",
+      normalizedText: "+# to Strength",
+      values: [30],
+      primaryValue: 30,
+      tier: 1,
+      isFractured: false,
+      rollMin: null,
+      rollMax: null,
+      rollPercentile: null,
+      isOverRolled: false,
+      isUnscalable: false,
+      modName: null,
+      tags: [],
+      tradeStatId: "explicit.stat_str",
+      tradeStatText: "+# to Strength",
+    });
+    item.valuation!.smartFilters.usePseudoAttributes = true;
+    item.valuation!.smartFilters.pseudoAttributesStatId = "pseudo.pseudo_total_attributes";
+    item.valuation!.smartFilters.pseudoAttributesMin = 50;
+    item.valuation!.smartFilters.totalAttributes = 60;
+    item.valuation!.smartFilters.totalDamageAsExtra = 46;
+    item.valuation!.smartFilters.totalCasterIncreasedDamage = 150;
+
+    const toggles = initSmartToggles(item);
+    expect(toggles.usePseudoAttr).toBe(true);
+
+    const selections = buildSelectionsForPreset(item, "smart");
+    selections["m_str"] = { enabled: true, min: "25" };
+
+    const req = buildTradeSearchRequest({
+      item,
+      league: "Standard",
+      statusOption: "securable",
+      selections,
+      toggles,
+    });
+
+    expect(
+      req.filters.some((f) => f.statId === "pseudo.pseudo_total_attributes" && f.min === 50)
+    ).toBe(true);
+    expect(req.filters.some((f) => f.statId === "explicit.stat_str")).toBe(false);
+    expect(req.localScoring?.totalDamageAsExtra).toBe(46);
+    expect(req.localScoring?.totalCasterIncreasedDamage).toBe(150);
+  });
 });

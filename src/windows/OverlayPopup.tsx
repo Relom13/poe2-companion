@@ -676,6 +676,25 @@ export function OverlayPopup() {
                 </button>
               )}
 
+              {item.valuation?.smartFilters.pseudoAttributesMin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setToggles((p) => ({
+                      ...p,
+                      usePseudoAttr: !p.usePseudoAttr,
+                    }))
+                  }
+                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                    toggles.usePseudoAttr
+                      ? "border-sky-500/50 bg-sky-950/50 text-sky-200"
+                      : "border-stone-800 bg-stone-900 text-stone-500"
+                  }`}
+                >
+                  Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
+                </button>
+              )}
+
               {item.socketsCount > 0 && (
                 <button
                   type="button"

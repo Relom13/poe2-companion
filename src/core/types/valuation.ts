@@ -129,10 +129,15 @@ export interface SmartFilterPlan {
   usePseudoFlatAttackDamage?: boolean;
   pseudoFlatAttackDamageStatId?: string | null;
   pseudoFlatAttackDamageMin?: number | null;
+  usePseudoAttributes?: boolean;
+  pseudoAttributesStatId?: string | null;
+  pseudoAttributesMin?: number | null;
   totalElementalRes: number;
   totalChaosRes: number;
   totalAttributes: number;
   totalFlatAttackDamage?: number;
+  totalDamageAsExtra?: number;
+  totalCasterIncreasedDamage?: number;
   fallbackResWeights: WeightedResistanceStat[];
   modifierPlans: ModifierFilterPlan[];
   autoPrice: AutoPricePlan;

@@ -531,6 +531,23 @@ export function PriceCheckTab({
                     Pseudo Flat Atk Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
                   </label>
                 )}
+
+                {item.valuation?.smartFilters.pseudoAttributesMin && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-sky-300">
+                    <input
+                      type="checkbox"
+                      checked={toggles.usePseudoAttr}
+                      onChange={(e) =>
+                        setToggles((prev) => ({
+                          ...prev,
+                          usePseudoAttr: e.target.checked,
+                        }))
+                      }
+                      className="accent-sky-400"
+                    />
+                    Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
+                  </label>
+                )}
               </div>
 
               {/* Search controls */}
@@ -567,6 +584,10 @@ export function PriceCheckTab({
                     : 0) +
                   (toggles.usePseudoFlatAttackDmg &&
                   item.valuation?.smartFilters.pseudoFlatAttackDamageStatId
+                    ? 1
+                    : 0) +
+                  (toggles.usePseudoAttr &&
+                  item.valuation?.smartFilters.pseudoAttributesStatId
                     ? 1
                     : 0) >
                   3 && (

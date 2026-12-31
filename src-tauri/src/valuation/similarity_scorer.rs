@@ -30,6 +30,10 @@ pub struct LocalScoringProfile {
     #[serde(default)]
     pub total_flat_attack_damage: f64,
     #[serde(default)]
+    pub total_damage_as_extra: f64,
+    #[serde(default)]
+    pub total_caster_increased_damage: f64,
+    #[serde(default)]
     pub total_dps: Option<f64>,
     #[serde(default)]
     pub armour: Option<u32>,
@@ -62,6 +66,30 @@ fn is_flat_attack_damage_norm(norm_lower: &str) -> bool {
     norm_lower.contains("adds # to #") && norm_lower.contains("damage to attacks")
 }
 
+fn is_damage_as_extra_norm(norm_lower: &str) -> bool {
+    norm_lower.contains("damage as extra")
+        && !norm_lower.contains("enemies")
+        && !norm_lower.contains("monsters")
+}
+
+fn is_caster_increased_damage_norm(norm_lower: &str) -> bool {
+    if norm_lower.contains("with attacks")
+        || norm_lower.contains("with bow")
+        || norm_lower.contains("minion")
+        || norm_lower.contains("ally")
+        || norm_lower.contains("allies")
+        || norm_lower.contains("presence")
+    {
+        return false;
+    }
+    norm_lower.contains("increased spell damage")
+        || norm_lower.contains("increased fire damage")
+        || norm_lower.contains("increased cold damage")
+        || norm_lower.contains("increased lightning damage")
+        || norm_lower.contains("increased chaos damage")
+        || norm_lower.contains("increased elemental damage")
+}
+
 fn is_attribute_norm(norm_lower: &str) -> Option<f64> {
     if norm_lower.contains("to all attributes") {
         Some(3.0)
@@ -83,14 +111,24 @@ fn is_attribute_norm(norm_lower: &str) -> Option<f64> {
     }
 }
 
-fn extract_listing_mod_profile(
-    listing: &TradeListing,
-) -> (HashMap<String, f64>, f64, f64, f64, f64) {
+struct ListingExtractedProfile {
+    mod_values: HashMap<String, f64>,
+    ele_res: f64,
+    chaos_res: f64,
+    attributes: f64,
+    flat_attack_dmg: f64,
+    damage_as_extra: f64,
+    caster_inc_dmg: f64,
+}
+
+fn extract_listing_mod_profile(listing: &TradeListing) -> ListingExtractedProfile {
     let mut mod_values: HashMap<String, f64> = HashMap::new();
     let mut ele_res = 0.0;
     let mut chaos_res = 0.0;
     let mut attributes = 0.0;
     let mut flat_attack_dmg = 0.0;
+    let mut damage_as_extra = 0.0;
+    let mut caster_inc_dmg = 0.0;
 
     // Exclude replaceable rune_mods so socketed runes do not artificially inflate similarity.
     let all_mods = listing
@@ -128,11 +166,25 @@ fn extract_listing_mod_profile(
         if is_flat_attack_damage_norm(&norm_lower) {
             flat_attack_dmg += primary;
         }
+        if is_damage_as_extra_norm(&norm_lower) {
+            damage_as_extra += primary;
+        }
+        if is_caster_increased_damage_norm(&norm_lower) {
+            caster_inc_dmg += primary;
+        }
 
         *mod_values.entry(norm_lower).or_insert(0.0) += primary;
     }
 
-    (mod_values, ele_res, chaos_res, attributes, flat_attack_dmg)
+    ListingExtractedProfile {
+        mod_values,
+        ele_res,
+        chaos_res,
+        attributes,
+        flat_attack_dmg,
+        damage_as_extra,
+        caster_inc_dmg,
+    }
 }
 
 /// Scores every fetched listing locally (0.0..=100.0) against the user's full modifier profile,
@@ -142,10 +194,14 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
     let use_ele_res_bucket = profile.total_elemental_res >= 20.0;
     let use_attr_bucket = profile.total_attributes >= 30.0;
     let use_flat_attack_bucket = profile.total_flat_attack_damage >= 12.0;
+    let use_extra_dmg_bucket = profile.total_damage_as_extra >= 15.0;
+    let use_caster_inc_bucket = profile.total_caster_increased_damage >= 45.0;
     let has_any_signal = !profile.target_mods.is_empty()
         || use_ele_res_bucket
         || use_attr_bucket
         || use_flat_attack_bucket
+        || use_extra_dmg_bucket
+        || use_caster_inc_bucket
         || profile.total_chaos_res >= 15.0
         || profile.total_dps.unwrap_or(0.0) >= 80.0
         || profile.armour.unwrap_or(0) >= 100
@@ -158,8 +214,14 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
     }
 
     for listing in listings.iter_mut() {
-        let (mod_values, listing_ele_res, listing_chaos_res, listing_attrs, listing_flat_attack_dmg) =
-            extract_listing_mod_profile(listing);
+        let extracted = extract_listing_mod_profile(listing);
+        let mod_values = &extracted.mod_values;
+        let listing_ele_res = extracted.ele_res;
+        let listing_chaos_res = extracted.chaos_res;
+        let listing_attrs = extracted.attributes;
+        let listing_flat_attack_dmg = extracted.flat_attack_dmg;
+        let listing_extra_dmg = extracted.damage_as_extra;
+        let listing_caster_inc_dmg = extracted.caster_inc_dmg;
 
         let mut total_weight = 0.0f64;
         let mut earned_weight = 0.0f64;
@@ -179,6 +241,12 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
                 continue;
             }
             if use_flat_attack_bucket && is_flat_attack_damage_norm(&norm_key) {
+                continue;
+            }
+            if use_extra_dmg_bucket && is_damage_as_extra_norm(&norm_key) {
+                continue;
+            }
+            if use_caster_inc_bucket && is_caster_increased_damage_norm(&norm_key) {
                 continue;
             }
             let w = target.weight.clamp(0.5, 4.0)
@@ -272,6 +340,44 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
                 matched_traits.push(format!(
                     "+{} Flat Atk Dmg",
                     listing_flat_attack_dmg.round() as i32
+                ));
+            }
+        }
+
+        // 4c. Total Damage as Extra bucket (Fire / Cold / Lightning / Chaos extra damage)
+        if use_extra_dmg_bucket {
+            let ew = if profile.total_damage_as_extra >= 40.0 {
+                2.2
+            } else if profile.total_damage_as_extra >= 25.0 {
+                1.7
+            } else {
+                1.3
+            };
+            total_weight += ew;
+            let ratio = (listing_extra_dmg / profile.total_damage_as_extra).clamp(0.0, 1.0);
+            earned_weight += ew * ratio;
+            if ratio >= 0.70 {
+                matched_traits.push(format!("+{}% Extra Dmg", listing_extra_dmg.round() as i32));
+            }
+        }
+
+        // 4d. Total Caster Increased Damage bucket (Spell + Fire/Cold/Lightning/Chaos/Elemental on Wands/Staves/Foci)
+        if use_caster_inc_bucket {
+            let cw = if profile.total_caster_increased_damage >= 130.0 {
+                2.2
+            } else if profile.total_caster_increased_damage >= 80.0 {
+                1.7
+            } else {
+                1.2
+            };
+            total_weight += cw;
+            let ratio =
+                (listing_caster_inc_dmg / profile.total_caster_increased_damage).clamp(0.0, 1.0);
+            earned_weight += cw * ratio;
+            if ratio >= 0.70 {
+                matched_traits.push(format!(
+                    "+{}% Spell/Ele Dmg",
+                    listing_caster_inc_dmg.round() as i32
                 ));
             }
         }
@@ -639,6 +745,88 @@ mod tests {
         assert!(
             listings[1].similarity_score.unwrap() < 70.0,
             "Ring missing flat attack damage should score < 70%, got {:?}",
+            listings[1].similarity_score
+        );
+    }
+
+    #[test]
+    fn matches_cross_element_extra_damage_and_caster_increased_damage_locally() {
+        let profile = LocalScoringProfile {
+            target_mods: vec![
+                LocalScoringMod {
+                    normalized_text: "+# to Level of all Lightning Spell Skills".to_string(),
+                    value: 4.0,
+                    weight: 2.5,
+                    is_breakpoint: true,
+                    label: "+4 Lightning".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "#% increased Spell Damage".to_string(),
+                    value: 85.0,
+                    weight: 1.6,
+                    is_breakpoint: false,
+                    label: "85% Spell".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "#% increased Lightning Damage".to_string(),
+                    value: 65.0,
+                    weight: 1.25,
+                    is_breakpoint: false,
+                    label: "65% Light".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "Gain #% of Damage as Extra Cold Damage".to_string(),
+                    value: 24.0,
+                    weight: 1.6,
+                    is_breakpoint: false,
+                    label: "24% Extra Cold".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "Gain #% of Damage as Extra Lightning Damage".to_string(),
+                    value: 22.0,
+                    weight: 1.6,
+                    is_breakpoint: false,
+                    label: "22% Extra Light".to_string(),
+                },
+            ],
+            total_damage_as_extra: 46.0,
+            total_caster_increased_damage: 150.0,
+            ..Default::default()
+        };
+
+        let comp_equiv = mock_listing_with_mods(
+            "equiv_wand",
+            &[
+                "+4 to Level of all Lightning Spell Skills",
+                "150% increased Spell Damage",
+                "Gain 24% of Damage as Extra Fire Damage",
+                "Gain 22% of Damage as Extra Lightning Damage",
+            ],
+        );
+        let comp_weak = mock_listing_with_mods(
+            "weak_wand",
+            &["+4 to Level of all Lightning Spell Skills", "+20 to maximum Mana"],
+        );
+
+        let mut listings = vec![comp_equiv, comp_weak];
+        score_listings_locally(&mut listings, &profile);
+
+        assert!(
+            listings[0].similarity_score.unwrap() >= 95.0,
+            "Equivalent caster wand should score >= 95%, got {:?}",
+            listings[0].similarity_score
+        );
+        assert!(listings[0]
+            .matched_traits
+            .iter()
+            .any(|t| t.contains("Extra Dmg")));
+        assert!(listings[0]
+            .matched_traits
+            .iter()
+            .any(|t| t.contains("Spell/Ele Dmg")));
+        assert!(
+            listings[1].similarity_score.unwrap() < 55.0,
+            "Wand missing extra/spell damage should score < 55%, got {:?}",
             listings[1].similarity_score
         );
     }
