@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Check,
@@ -6,19 +6,28 @@ import {
   Coins,
   Map as MapIcon,
   MessageSquare,
+  RefreshCw,
   RotateCcw,
   Skull,
   TrendingUp,
   X,
 } from "lucide-react";
 import { api, onSessionUpdated } from "../../core/bridge/tauriBridge";
-import type { CurrencyRates, SaleStatus, SessionState } from "../../core/types";
+import type {
+  AppConfig,
+  CurrencyRates,
+  RateLimitSnapshot,
+  SaleStatus,
+  SessionState,
+} from "../../core/types";
 
 interface Props {
-  league: string;
+  config: AppConfig | null;
+  onConfigPatch: (patch: Partial<AppConfig>) => void;
   currencyRates: CurrencyRates | null;
   currentStashExalted: number | null;
-  clientLogEnabled: boolean;
+  availableStashTabs: string[];
+  onRateLimitUpdate: (rl: RateLimitSnapshot) => void;
 }
 
 function formatDuration(totalSecs: number): string {
@@ -42,12 +51,19 @@ function formatExAndDiv(exalted: number, divRate: number): string {
   return `${sign}${exLabel}`;
 }
 
+const AUTO_SYNC_COOLDOWN_MS = 240_000; // 4 minutes minimum between auto-scans
+
 export function SessionTab({
-  league,
+  config,
+  onConfigPatch,
   currencyRates,
   currentStashExalted,
-  clientLogEnabled,
+  availableStashTabs,
+  onRateLimitUpdate,
 }: Props) {
+  const league = config?.league ?? "Standard";
+  const clientLogEnabled = config?.clientLogEnabled ?? false;
+
   const [session, setSession] = useState<SessionState | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [subTab, setSubTab] = useState<"runs" | "sales">("runs");
@@ -55,9 +71,113 @@ export function SessionTab({
   const [saleStatusFilter, setSaleStatusFilter] = useState<"all" | SaleStatus>("all");
   const [minSaleExalted, setMinSaleExalted] = useState<string>("0");
   const [manualStashInput, setManualStashInput] = useState<string>("");
+  const [trackedTabDraft, setTrackedTabDraft] = useState<string>(
+    config?.sessionTrackedTab ?? ""
+  );
+  const [priceAmountDraft, setPriceAmountDraft] = useState<string>(
+    config?.sessionPriceFilterAmount != null ? String(config.sessionPriceFilterAmount) : ""
+  );
+  const [priceCurrencyDraft, setPriceCurrencyDraft] = useState<string>(
+    config?.sessionPriceFilterCurrency ?? "mirror"
+  );
+  const [scanningTab, setScanningTab] = useState(false);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [knownTabs, setKnownTabs] = useState<string[]>(availableStashTabs);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const prevRunWasMapRef = useRef<boolean>(false);
+  const lastAutoSyncAtRef = useRef<number>(0);
+
   const divRate = currencyRates?.divineToExalted ?? 100;
+
+  useEffect(() => {
+    setTrackedTabDraft(config?.sessionTrackedTab ?? "");
+    setPriceAmountDraft(
+      config?.sessionPriceFilterAmount != null ? String(config.sessionPriceFilterAmount) : ""
+    );
+    setPriceCurrencyDraft(config?.sessionPriceFilterCurrency ?? "mirror");
+  }, [
+    config?.sessionTrackedTab,
+    config?.sessionPriceFilterAmount,
+    config?.sessionPriceFilterCurrency,
+  ]);
+
+  useEffect(() => {
+    if (availableStashTabs.length > 0) {
+      setKnownTabs((prev) => Array.from(new Set([...availableStashTabs, ...prev])));
+    }
+  }, [availableStashTabs]);
+
+  const handleScanTrackedTab = useCallback(
+    async (setAsBaseline: boolean) => {
+      setScanningTab(true);
+      setErrorMsg(null);
+      try {
+        const res = await api.scanSessionTrackedTab(setAsBaseline);
+        setSession(res.session);
+        onRateLimitUpdate(res.rateLimit);
+        if (res.availableTabs.length > 0) {
+          setKnownTabs((prev) => Array.from(new Set([...res.availableTabs, ...prev])));
+        }
+        const tabLabel = res.trackedTab ? `"${res.trackedTab}"` : "all public tabs";
+        const modeLabel = setAsBaseline ? "Baseline set" : "Updated";
+        setScanNotice(
+          `${modeLabel} from ${tabLabel}: ${res.matchedItemsCount} items = ${formatExAndDiv(
+            res.totalExalted,
+            divRate
+          )}${res.cached ? " (cached)" : ""}`
+        );
+      } catch (err) {
+        setErrorMsg(String(err));
+      } finally {
+        setScanningTab(false);
+      }
+    },
+    [divRate, onRateLimitUpdate]
+  );
+
+  // Optional, rate-limited auto-sync when returning to Hideout after completing a map.
+  useEffect(() => {
+    const cur = session?.currentRun;
+    if (!cur) return;
+    const isNowHideout = cur.isHideoutOrTown;
+    const wasInMap = prevRunWasMapRef.current;
+    prevRunWasMapRef.current = !isNowHideout;
+
+    if (!config?.sessionAutoSyncOnHideout || !wasInMap || !isNowHideout) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastAutoSyncAtRef.current < AUTO_SYNC_COOLDOWN_MS) {
+      return;
+    }
+    lastAutoSyncAtRef.current = now;
+    // Wait 12s after entering Hideout so GGG Trade2 indexes the stash/zone change.
+    const timer = window.setTimeout(() => {
+      handleScanTrackedTab(false);
+    }, 12_000);
+    return () => window.clearTimeout(timer);
+  }, [session?.currentRun?.zone, session?.currentRun?.enteredAt, config?.sessionAutoSyncOnHideout, handleScanTrackedTab]);
+
+  const handleSaveTrackingConfig = () => {
+    const parsedAmt = Number.parseFloat(priceAmountDraft);
+    onConfigPatch({
+      sessionTrackedTab: trackedTabDraft.trim(),
+      sessionPriceFilterAmount:
+        Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : null,
+      sessionPriceFilterCurrency: priceCurrencyDraft || "mirror",
+    });
+  };
+
+  const handleApply999MirrorPreset = () => {
+    setPriceAmountDraft("999");
+    setPriceCurrencyDraft("mirror");
+    onConfigPatch({
+      sessionTrackedTab: trackedTabDraft.trim(),
+      sessionPriceFilterAmount: 999,
+      sessionPriceFilterCurrency: "mirror",
+    });
+  };
 
   useEffect(() => {
     api
@@ -324,12 +444,14 @@ export function SessionTab({
         </div>
       )}
 
-      {/* Stash Baseline vs Latest Controls */}
+      {/* Stash Baseline vs Latest Controls + Tracked Currency Tab */}
       {session && (
-        <div className="rounded-lg border border-stone-800 bg-stone-900/50 p-3 text-xs">
+        <div className="space-y-3 rounded-lg border border-stone-800 bg-stone-900/50 p-3.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
-              <div className="font-medium text-stone-200">Stash Snapshot Profit Basis</div>
+              <div className="font-medium text-stone-200">
+                Tracked Currency / Dump Tab Profit Basis
+              </div>
               <div className="text-[11px] text-stone-400">
                 Baseline:{" "}
                 <span className="font-mono text-stone-200">
@@ -346,7 +468,7 @@ export function SessionTab({
                 {currentStashExalted != null && (
                   <>
                     {" "}
-                    · Stash Valuator now:{" "}
+                    · Stash Valuator:{" "}
                     <span className="font-mono text-amber-300">
                       {formatExAndDiv(currentStashExalted, divRate)}
                     </span>
@@ -356,47 +478,136 @@ export function SessionTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {currentStashExalted != null && (
-                <>
-                  <button
-                    onClick={() => handleSetBaseline(currentStashExalted)}
-                    className="rounded border border-stone-700 bg-stone-800 px-2.5 py-1 text-[11px] text-stone-200 hover:border-amber-500/40 cursor-pointer"
-                  >
-                    Set Baseline from Stash
-                  </button>
-                  <button
-                    onClick={() => handleUpdateLatest(currentStashExalted)}
-                    className="rounded border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-[11px] text-emerald-200 hover:bg-emerald-900/50 cursor-pointer"
-                  >
-                    Sync Latest from Stash
-                  </button>
-                </>
-              )}
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={manualStashInput}
-                  onChange={(e) => setManualStashInput(e.target.value)}
-                  placeholder="Exalted total"
-                  className="w-28 rounded border border-stone-700 bg-stone-950 px-2 py-1 font-mono text-[11px] text-stone-100"
-                />
-                <button
-                  disabled={!manualValid}
-                  onClick={() => manualValid && handleSetBaseline(parsedManual)}
-                  className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] text-stone-200 hover:border-amber-500/40 disabled:opacity-40 cursor-pointer"
-                >
-                  Base
-                </button>
-                <button
-                  disabled={!manualValid}
-                  onClick={() => manualValid && handleUpdateLatest(parsedManual)}
-                  className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] text-stone-200 hover:border-emerald-500/40 disabled:opacity-40 cursor-pointer"
-                >
-                  Now
-                </button>
-              </div>
+              <button
+                disabled={scanningTab}
+                onClick={() => handleScanTrackedTab(true)}
+                className="flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-900/50 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3 w-3 ${scanningTab ? "animate-spin" : ""}`} />
+                <span>Scan &amp; Set Baseline</span>
+              </button>
+              <button
+                disabled={scanningTab}
+                onClick={() => handleScanTrackedTab(false)}
+                className="flex items-center gap-1.5 rounded border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3 w-3 ${scanningTab ? "animate-spin" : ""}`} />
+                <span>Scan Tracked Tab</span>
+              </button>
+            </div>
+          </div>
+
+          {scanNotice && (
+            <div className="rounded border border-emerald-500/30 bg-emerald-950/30 px-2.5 py-1.5 text-[11px] text-emerald-200">
+              {scanNotice}
+            </div>
+          )}
+
+          {/* Tracked Tab & Optional Exact-Price Filter */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-stone-800/80 pt-2.5">
+            <label className="flex items-center gap-1.5 text-[11px] text-stone-400">
+              <span>Tab name:</span>
+              <input
+                type="text"
+                list="session-known-stash-tabs"
+                value={trackedTabDraft}
+                onChange={(e) => setTrackedTabDraft(e.target.value)}
+                onBlur={handleSaveTrackingConfig}
+                placeholder="All public tabs (e.g. Currency)"
+                className="w-44 rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-stone-100 placeholder:text-stone-500"
+              />
+              <datalist id="session-known-stash-tabs">
+                {knownTabs.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
+            </label>
+
+            <label className="flex items-center gap-1 text-[11px] text-stone-400">
+              <span>Exact price filter:</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={priceAmountDraft}
+                onChange={(e) => setPriceAmountDraft(e.target.value)}
+                onBlur={handleSaveTrackingConfig}
+                placeholder="Optional (999)"
+                className="w-24 rounded border border-stone-700 bg-stone-950 px-2 py-1 font-mono text-[11px] text-stone-100 placeholder:text-stone-500"
+              />
+              <select
+                value={priceCurrencyDraft}
+                onChange={(e) => {
+                  const nextCur = e.target.value;
+                  setPriceCurrencyDraft(nextCur);
+                  const parsedAmt = Number.parseFloat(priceAmountDraft);
+                  onConfigPatch({
+                    sessionTrackedTab: trackedTabDraft.trim(),
+                    sessionPriceFilterAmount:
+                      Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : null,
+                    sessionPriceFilterCurrency: nextCur,
+                  });
+                }}
+                className="rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px] text-stone-200"
+              >
+                <option value="mirror">mirror</option>
+                <option value="divine">divine</option>
+                <option value="exalted">exalted</option>
+                <option value="chaos">chaos</option>
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={handleApply999MirrorPreset}
+              title="Set your Currency Tab to Public -> Exact Price on All Items -> 999 Mirror in-game to isolate it cleanly"
+              className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[10px] text-stone-300 hover:border-amber-500/40 cursor-pointer"
+            >
+              Preset: 999 Mirror
+            </button>
+
+            <label className="ml-auto flex items-center gap-1.5 text-[11px] text-stone-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config?.sessionAutoSyncOnHideout ?? false}
+                onChange={(e) =>
+                  onConfigPatch({ sessionAutoSyncOnHideout: e.target.checked })
+                }
+                className="accent-amber-500"
+              />
+              <span>Auto-scan on Hideout (4m cooldown)</span>
+            </label>
+          </div>
+
+          {/* Manual override */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-800/80 pt-2">
+            <span className="text-[10px] text-stone-500">
+              Tip: set your Currency Tab to Public → Exact Price <code className="text-stone-400">999 Mirror</code> to scan only that tab without whispers (real Exalted value is computed from poe2scout).
+            </span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={manualStashInput}
+                onChange={(e) => setManualStashInput(e.target.value)}
+                placeholder="Manual Exalted"
+                className="w-28 rounded border border-stone-700 bg-stone-950 px-2 py-1 font-mono text-[11px] text-stone-100"
+              />
+              <button
+                disabled={!manualValid}
+                onClick={() => manualValid && handleSetBaseline(parsedManual)}
+                className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] text-stone-200 hover:border-amber-500/40 disabled:opacity-40 cursor-pointer"
+              >
+                Base
+              </button>
+              <button
+                disabled={!manualValid}
+                onClick={() => manualValid && handleUpdateLatest(parsedManual)}
+                className="rounded border border-stone-700 bg-stone-800 px-2 py-1 text-[11px] text-stone-200 hover:border-emerald-500/40 disabled:opacity-40 cursor-pointer"
+              >
+                Now
+              </button>
             </div>
           </div>
         </div>

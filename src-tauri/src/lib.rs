@@ -232,6 +232,7 @@ pub fn run() {
             commands::session::update_session_stash_total,
             commands::session::update_sale_status,
             commands::session::clear_session_sales,
+            commands::session::scan_session_tracked_tab,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {

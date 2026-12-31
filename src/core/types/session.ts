@@ -1,3 +1,4 @@
+import type { RateLimitSnapshot } from "./config";
 import type { CurrencyRates } from "./valuation";
 
 export type SaleStatus = "pending" | "sold" | "dismissed";
@@ -72,4 +73,14 @@ export interface OAuthCharacterSummary {
   league: string;
   level: number;
   current: boolean;
+}
+
+export interface SessionStashScanResult {
+  session: SessionState;
+  totalExalted: number;
+  matchedItemsCount: number;
+  availableTabs: string[];
+  trackedTab: string;
+  cached: boolean;
+  rateLimit: RateLimitSnapshot;
 }

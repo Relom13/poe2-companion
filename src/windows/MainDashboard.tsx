@@ -572,14 +572,16 @@ export function MainDashboard() {
             <BuildGuideTab config={config} onConfigPatch={handleConfigPatch} />
           )}
 
-          {tab === "session" && (
+          <div className={tab === "session" ? "block" : "hidden"}>
             <SessionTab
-              league={config?.league ?? "Standard"}
+              config={config}
+              onConfigPatch={handleConfigPatch}
               currencyRates={currencyRates}
               currentStashExalted={currentStashExalted}
-              clientLogEnabled={config?.clientLogEnabled ?? false}
+              availableStashTabs={stashResult?.availableTabs ?? []}
+              onRateLimitUpdate={setRateLimit}
             />
-          )}
+          </div>
 
           {tab === "economy" && (
             <EconomyTab

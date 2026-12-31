@@ -50,6 +50,18 @@ pub struct AppConfig {
     pub waystone_hazard_profile: Vec<String>,
     #[serde(default)]
     pub oauth_client_id: String,
+    #[serde(default)]
+    pub session_tracked_tab: String,
+    #[serde(default)]
+    pub session_price_filter_amount: Option<f64>,
+    #[serde(default = "default_session_price_currency")]
+    pub session_price_filter_currency: String,
+    #[serde(default)]
+    pub session_auto_sync_on_hideout: bool,
+}
+
+fn default_session_price_currency() -> String {
+    "mirror".to_string()
 }
 
 fn default_true() -> bool {
@@ -84,6 +96,10 @@ impl Default for AppConfig {
             auto_show_overlay_on_whisper: false,
             waystone_hazard_profile: Vec::new(),
             oauth_client_id: String::new(),
+            session_tracked_tab: String::new(),
+            session_price_filter_amount: None,
+            session_price_filter_currency: default_session_price_currency(),
+            session_auto_sync_on_hideout: false,
         }
     }
 }

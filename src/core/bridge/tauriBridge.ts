@@ -26,6 +26,7 @@ import type {
   RateLimitSnapshot,
   SaleStatus,
   SavedStashValuationState,
+  SessionStashScanResult,
   SessionState,
   StashValuationResponse,
   TradeSearchRequest,
@@ -186,6 +187,8 @@ export const api = {
   updateSaleStatus: (saleId: string, status: SaleStatus) =>
     invoke<SessionState>("update_sale_status", { saleId, status }),
   clearSessionSales: () => invoke<SessionState>("clear_session_sales"),
+  scanSessionTrackedTab: (setAsBaseline = false) =>
+    invoke<SessionStashScanResult>("scan_session_tracked_tab", { setAsBaseline }),
   hideCurrentWindow: () => getCurrentWindow().hide(),
 };
 

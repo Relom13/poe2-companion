@@ -25,6 +25,10 @@ export interface AppConfig {
   autoShowOverlayOnWhisper?: boolean;
   waystoneHazardProfile?: string[];
   oauthClientId?: string;
+  sessionTrackedTab?: string;
+  sessionPriceFilterAmount?: number | null;
+  sessionPriceFilterCurrency?: string;
+  sessionAutoSyncOnHideout?: boolean;
 }
 
 export interface RateRule {
