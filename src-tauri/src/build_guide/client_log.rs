@@ -143,8 +143,12 @@ pub fn parse_client_log_line(line: &str) -> Option<LogEvent> {
 
     // Parse incoming `@From` trade whispers BEFORE rejecting chat messages,
     // and continue rejecting all other `#`, `@`, `%`, `$`, `&` chat lines.
-    if let Some(after_sep) = trimmed.split("] : ").nth(1) {
-        let msg = after_sep.trim_start();
+    // PoE 2 uses `[INFO Client <pid>] @From ...` (and legacy `[INFO Client <pid>] : @From ...`).
+    if let Some(after_bracket) = trimmed.split_once("] ").map(|(_, rest)| rest) {
+        let msg = after_bracket
+            .strip_prefix(": ")
+            .unwrap_or(after_bracket)
+            .trim_start();
         if msg.starts_with("@From ") {
             return parse_trade_whisper(trimmed, msg).map(LogEvent::IncomingTradeWhisper);
         }
@@ -153,7 +157,19 @@ pub fn parse_client_log_line(line: &str) -> Option<LogEvent> {
         }
     }
 
-    // Example:
+    // PoE 2 primary zone-entry event (endgame maps, hideouts, and campaign):
+    // 2026/12/31 04:16:52 6086968 4cba6a99 [INFO Client 19984] [LOADING SCREEN] (Sulphuric Caverns) Duration = 2.12315 seconds
+    if let Some(idx) = trimmed.find("[LOADING SCREEN] (") {
+        let rest = &trimmed[idx + "[LOADING SCREEN] (".len()..];
+        if let Some(end_idx) = rest.find(") Duration") {
+            let zone = rest[..end_idx].trim();
+            if !zone.is_empty() && !zone.eq_ignore_ascii_case("null") {
+                return Some(LogEvent::EnteredZone(zone.to_string()));
+            }
+        }
+    }
+
+    // Legacy / campaign chat-style zone entry:
     // 2026/01/12 18:22:04 12345678 cff94599 [INFO Client 1234] : You have entered Freythorn.
     if let Some(idx) = trimmed.find("You have entered ") {
         let rest = &trimmed[idx + "You have entered ".len()..];
@@ -359,17 +375,32 @@ pub fn spawn_client_log_watcher(
                     Ok(Ok((len, events))) => {
                         active_path = Some(target);
                         file_offset = len;
+                        let mut last_zone: Option<String> = None;
                         let snapshot = {
                             let mut zs = zone_state.write().await;
                             zs.watching = true;
                             zs.log_path = Some(cfg_path);
                             zs.error = None;
                             for ev in events {
+                                if let LogEvent::EnteredZone(ref z) = ev {
+                                    last_zone = Some(z.clone());
+                                }
                                 apply_log_event(&mut zs, ev);
                             }
                             zs.clone()
                         };
                         let _ = app.emit(EVENT_ZONE_CHANGED, &snapshot);
+
+                        if let Some(zone) = last_zone {
+                            let mut sess = session_state.write().await;
+                            if sess.current_run.is_none() {
+                                sess.record_zone_entry(zone, chrono::Utc::now().to_rfc3339());
+                                let s_snap = sess.clone();
+                                drop(sess);
+                                let _ = save_session(&s_snap);
+                                let _ = app.emit(EVENT_SESSION_UPDATED, &s_snap);
+                            }
+                        }
                     }
                     Ok(Err(err)) => {
                         let snapshot = {
@@ -484,6 +515,24 @@ mod tests {
             parse_client_log_line(zone_line),
             Some(LogEvent::EnteredZone("Freythorn".to_string()))
         );
+
+        let poe2_map_line = "2026/12/31 04:16:52 6086968 4cba6a99 [INFO Client 19984] [LOADING SCREEN] (Sulphuric Caverns) Duration = 2.12315 seconds";
+        assert_eq!(
+            parse_client_log_line(poe2_map_line),
+            Some(LogEvent::EnteredZone("Sulphuric Caverns".to_string()))
+        );
+
+        let poe2_ho_line = "2026/12/31 04:44:08 7723203 4cba6a99 [INFO Client 19984] [LOADING SCREEN] (The Dreadnought Hideout) Duration = 1.84193 seconds";
+        assert_eq!(
+            parse_client_log_line(poe2_ho_line),
+            Some(LogEvent::EnteredZone("The Dreadnought Hideout".to_string()))
+        );
+
+        let poe2_whisper_line = r#"2026/12/31 04:45:10 7785000 3ef23181 [INFO Client 19984] @From BuyerName: Hi, I would like to buy your Headhunter Heavy Belt listed for 2 divine in Conquerors of Wraeclast (stash tab "Sell"; position: left 3, top 4)"#;
+        assert!(matches!(
+            parse_client_log_line(poe2_whisper_line),
+            Some(LogEvent::IncomingTradeWhisper(_))
+        ));
 
         let level_line = "2026/02/10 20:18:02 9829999 cff94599 [INFO Client 9412] : WindRunner (Deadeye) is now level 34";
         assert_eq!(

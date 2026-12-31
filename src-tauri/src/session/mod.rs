@@ -100,6 +100,14 @@ impl SessionState {
         if trimmed.is_empty() {
             return false;
         }
+        if let Some(prev) = self.current_run.as_ref() {
+            let duration_secs = compute_duration_secs(&prev.entered_at, &now_rfc3339);
+            // Deduplicate back-to-back events for the same zone (e.g., `[LOADING SCREEN]`
+            // followed immediately by `You have entered ...`).
+            if prev.zone.eq_ignore_ascii_case(&trimmed) && duration_secs < 10 {
+                return false;
+            }
+        }
         if let Some(prev) = self.current_run.take() {
             let duration_secs = compute_duration_secs(&prev.entered_at, &now_rfc3339);
             let run_id = format!("run-{}-{}", self.completed_runs.len() + 1, now_rfc3339);
