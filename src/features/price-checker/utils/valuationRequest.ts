@@ -26,6 +26,7 @@ export interface SmartToggleState {
   useMinDefence: boolean;
   useMinSpirit: boolean;
   usePseudoRes: boolean;
+  usePseudoFlatAttackDmg: boolean;
 }
 
 export function initSmartToggles(item: ParsedItem): SmartToggleState {
@@ -44,6 +45,7 @@ export function initSmartToggles(item: ParsedItem): SmartToggleState {
     useMinDefence: Boolean(sf?.minArmour || sf?.minEvasion || sf?.minEnergyShield),
     useMinSpirit: Boolean(sf?.minSpirit),
     usePseudoRes: Boolean(sf?.usePseudoResistances),
+    usePseudoFlatAttackDmg: Boolean(sf?.usePseudoFlatAttackDamage),
   };
 }
 
@@ -94,6 +96,7 @@ export function applyCraftPresetAction(
         useMinDefence: false,
         useMinSpirit: false,
         usePseudoRes: false,
+        usePseudoFlatAttackDmg: false,
         corruptedFilter: false,
         useMinIlvl: item.itemLevel !== null,
         minIlvlValue: item.itemLevel !== null && item.itemLevel >= 78 ? item.itemLevel : null,
@@ -126,6 +129,7 @@ export function applyCraftPresetAction(
         useFinishedPolishStats: false,
         useMinDefence: false,
         usePseudoRes: false,
+        usePseudoFlatAttackDmg: false,
         corruptedFilter: false,
       },
       selections: nextSel,
@@ -173,6 +177,14 @@ export function getFilterPriorityMap(item: ParsedItem | null): Map<string, numbe
     const prev = map.get(sf.pseudoResistanceStatId);
     if (prev === undefined || resPrio > prev) {
       map.set(sf.pseudoResistanceStatId, resPrio);
+    }
+  }
+
+  if (sf?.pseudoFlatAttackDamageStatId) {
+    const flatPrio = (sf.totalFlatAttackDamage ?? 0) >= 35 ? 86 : 80;
+    const prev = map.get(sf.pseudoFlatAttackDamageStatId);
+    if (prev === undefined || flatPrio > prev) {
+      map.set(sf.pseudoFlatAttackDamageStatId, flatPrio);
     }
   }
 
@@ -236,6 +248,11 @@ function isElementalResText(normalizedText: string): boolean {
   );
 }
 
+function isFlatAttackDamageText(normalizedText: string): boolean {
+  const n = normalizedText.toLowerCase();
+  return n.includes("adds # to #") && n.includes("damage to attacks");
+}
+
 /**
  * Builds a complete offline LocalScoringProfile for Rare items so Rust can re-score
  * all 4-6 valuable modifiers, local Pseudo Elemental Resistances, Chaos Res, Attributes,
@@ -293,6 +310,7 @@ export function buildLocalScoringProfile(item: ParsedItem): LocalScoringProfile 
     totalElementalRes: sf?.totalElementalRes ?? 0,
     totalChaosRes: sf?.totalChaosRes ?? 0,
     totalAttributes: sf?.totalAttributes ?? 0,
+    totalFlatAttackDamage: sf?.totalFlatAttackDamage ?? 0,
     totalDps: item.weapon.totalDps,
     armour: item.defences.armour,
     evasion: item.defences.evasion,
@@ -361,14 +379,20 @@ export function buildTradeSearchRequest(params: {
   const hasPseudoResId = Boolean(
     toggles.usePseudoRes && sf?.pseudoResistanceMin && sf?.pseudoResistanceStatId
   );
+  const hasPseudoFlatDmgId = Boolean(
+    toggles.usePseudoFlatAttackDmg &&
+      sf?.pseudoFlatAttackDamageMin &&
+      sf?.pseudoFlatAttackDamageStatId
+  );
 
-  // Never double-filter individual elemental resistances when Pseudo Ele Res is active!
+  // Never double-filter individual elemental resistances or flat attack damage when Pseudo is active!
   let filters: TradeStatFilterInput[] = item.modifiers
     .filter(
       (m) =>
         selections[m.id]?.enabled &&
         m.tradeStatId &&
-        !(hasPseudoResId && isElementalResText(m.normalizedText))
+        !(hasPseudoResId && isElementalResText(m.normalizedText)) &&
+        !(hasPseudoFlatDmgId && isFlatAttackDamageText(m.normalizedText))
     )
     .map((m) => {
       const parsedMin = Number(selections[m.id]?.min);
@@ -385,6 +409,18 @@ export function buildTradeSearchRequest(params: {
     filters.push({
       statId: sf.pseudoResistanceStatId,
       min: sf.pseudoResistanceMin,
+      max: null,
+    });
+  }
+
+  if (
+    hasPseudoFlatDmgId &&
+    sf?.pseudoFlatAttackDamageStatId &&
+    sf?.pseudoFlatAttackDamageMin
+  ) {
+    filters.push({
+      statId: sf.pseudoFlatAttackDamageStatId,
+      min: sf.pseudoFlatAttackDamageMin,
       max: null,
     });
   }
@@ -569,6 +605,8 @@ export function buildPermutationProbeRequest(
         excl === "In Total Def" ||
         excl === "In Total Spirit" ||
         excl === "In Pseudo Res" ||
+        excl === "In Pseudo Flat Dmg" ||
+        excl === "In Local Flat Dmg" ||
         (excl && excl.startsWith("Low Tier"))
       ) {
         return false;

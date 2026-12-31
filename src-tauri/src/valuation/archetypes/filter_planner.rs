@@ -6,8 +6,9 @@ use crate::valuation::corruption_advisor::CorruptionPotentialReport;
 use super::mod_scoring::{
     auto_price_unit_weight, estimate_20q_dps, is_attribute_mod, is_boss_variant_unique,
     is_chaos_res_mod, is_dead_or_filler_mod, is_elemental_res_mod, is_exact_breakpoint_mod,
-    is_local_defence_mod, is_local_weapon_damage_mod, is_variant_defining_mod,
-    rare_mod_priority_score, recommended_min_for_mod, score_tablet_mod, score_waystone_mod,
+    is_flat_attack_damage_mod, is_local_defence_mod, is_local_weapon_damage_mod,
+    is_variant_defining_mod, rare_mod_priority_score, recommended_min_for_mod, score_tablet_mod,
+    score_waystone_mod,
 };
 use super::taxonomy::{
     is_accessory_class, is_armour_class, is_caster_weapon_class, is_jewel_class,
@@ -300,14 +301,17 @@ pub fn build_smart_filter_plan(
         _ => {}
     }
 
-    // 3. Pseudo / Weighted Resistance & Attribute Calculation (for Rare items)
+    // 3. Pseudo / Weighted Resistance, Attribute & Flat Attack Damage Calculation (for Rare items)
     let mut total_elemental_res = 0.0;
     let mut total_chaos_res = 0.0;
     let mut total_attributes = 0.0;
+    let mut total_flat_attack_damage = 0.0;
     let mut ele_res_mod_count = 0usize;
+    let mut flat_attack_dmg_mod_count = 0usize;
+    let mut strongest_flat_attack_mod: Option<(usize, f64)> = None;
 
     if item.rarity == ItemRarity::Rare {
-        for m in &item.modifiers {
+        for (idx, m) in item.modifiers.iter().enumerate() {
             if m.kind == ModifierKind::Rune {
                 continue;
             }
@@ -320,8 +324,19 @@ pub fn build_smart_filter_plan(
             if let Some(attr) = is_attribute_mod(m) {
                 total_attributes += attr;
             }
+            if let Some(flat_dmg) = is_flat_attack_damage_mod(m) {
+                total_flat_attack_damage += flat_dmg;
+                flat_attack_dmg_mod_count += 1;
+                if strongest_flat_attack_mod
+                    .map(|(_, best)| flat_dmg > best)
+                    .unwrap_or(true)
+                {
+                    strongest_flat_attack_mod = Some((idx, flat_dmg));
+                }
+            }
         }
     }
+    let strongest_flat_attack_idx = strongest_flat_attack_mod.map(|(idx, _)| idx);
 
     // Populate ALL 4 elemental resistance stat IDs from StatDictionary so the weighted fallback
     // matches ANY elemental combination (Fire/Cold/Lightning/All), not just the elements on this item!
@@ -357,6 +372,30 @@ pub fn build_smart_filter_plan(
     } else {
         None
     };
+
+    // Resolve official pseudo flat added attack damage ID if available in synced Trade2 StatDictionary.
+    let pseudo_flat_attack_damage_stat_id = stat_dict
+        .lookup_pseudo("adds # to # damage to attacks")
+        .or_else(|| stat_dict.lookup_pseudo("total added damage to attacks"))
+        .map(|e| e.id.clone());
+
+    let use_pseudo_flat_attack_damage = item.rarity == ItemRarity::Rare
+        && flat_attack_dmg_mod_count >= 2
+        && total_flat_attack_damage >= 18.0
+        && pseudo_flat_attack_damage_stat_id.is_some();
+
+    let pseudo_flat_attack_damage_min = if use_pseudo_flat_attack_damage {
+        Some((total_flat_attack_damage * 0.85).floor())
+    } else {
+        None
+    };
+
+    // When no Trade2 pseudo flat attack damage stat exists, cap auto-selected flat attack damage
+    // modifiers to the single strongest roll so 2-3 flat damage mods don't consume all 3 API slots;
+    // the full combined flat attack damage is scored locally in similarity_scorer.
+    let cap_secondary_flat_attack_mods = item.rarity == ItemRarity::Rare
+        && !use_pseudo_flat_attack_damage
+        && flat_attack_dmg_mod_count >= 2;
 
     // 4. Per-Modifier Filter Recommendations
     let active_weapon_dps = min_total_dps.is_some() || min_physical_dps.is_some();
@@ -402,6 +441,15 @@ pub fn build_smart_filter_plan(
                     continue;
                 }
                 if use_pseudo_resistances && is_elemental_res_mod(m).is_some() {
+                    continue;
+                }
+                if use_pseudo_flat_attack_damage && is_flat_attack_damage_mod(m).is_some() {
+                    continue;
+                }
+                if cap_secondary_flat_attack_mods
+                    && is_flat_attack_damage_mod(m).is_some()
+                    && strongest_flat_attack_idx != Some(idx)
+                {
                     continue;
                 }
             }
@@ -506,6 +554,17 @@ pub fn build_smart_filter_plan(
             && is_elemental_res_mod(m).is_some()
         {
             excluded_reason = Some("In Pseudo Res".to_string());
+        } else if !is_protected_fractured
+            && use_pseudo_flat_attack_damage
+            && is_flat_attack_damage_mod(m).is_some()
+        {
+            excluded_reason = Some("In Pseudo Flat Dmg".to_string());
+        } else if !is_protected_fractured
+            && cap_secondary_flat_attack_mods
+            && is_flat_attack_damage_mod(m).is_some()
+            && strongest_flat_attack_idx != Some(idx)
+        {
+            excluded_reason = Some("In Local Flat Dmg".to_string());
         } else if matches!(
             archetype,
             ItemArchetype::UniqueVariant | ItemArchetype::EndgameTablet | ItemArchetype::EndgameWaystone
@@ -783,9 +842,13 @@ pub fn build_smart_filter_plan(
         use_pseudo_resistances,
         pseudo_resistance_stat_id,
         pseudo_resistance_min,
+        use_pseudo_flat_attack_damage,
+        pseudo_flat_attack_damage_stat_id,
+        pseudo_flat_attack_damage_min,
         total_elemental_res,
         total_chaos_res,
         total_attributes,
+        total_flat_attack_damage,
         fallback_res_weights,
         modifier_plans,
         auto_price,
@@ -1269,5 +1332,126 @@ Adds 18 to 34 Lightning Damage to Attacks
         assert_eq!(r_val.smart_filters.modifier_plans[1].priority, 80);
         assert!(r_val.smart_filters.modifier_plans[2].enabled);
         assert_eq!(r_val.smart_filters.modifier_plans[2].priority, 75);
+    }
+
+    #[test]
+    fn groups_multiple_flat_attack_damage_mods_with_or_without_pseudo_stat() {
+        let ring_raw = r#"Item Class: Rings
+Rarity: Rare
+Grim Loop
+Prismatic Ring
+--------
+Item Level: 80
+--------
+Adds 13 to 24 Fire damage to Attacks
+Adds 12 to 20 Cold damage to Attacks
+Adds 10 to 18 Physical Damage to Attacks
++32 to Strength"#;
+
+        // Case 1: Trade2 StatDictionary has no pseudo flat attack damage stat ->
+        // keep only the single strongest flat attack damage mod enabled and mark
+        // secondary ones as "In Local Flat Dmg" so they don't consume all 3 API slots.
+        let mut ring_no_pseudo = parse_poe2_item(ring_raw).expect("valid ring");
+        let dict_no_pseudo = StatDictionary::from_categories(&[TradeStatCategory {
+            id: "explicit".to_string(),
+            label: "Explicit".to_string(),
+            entries: vec![
+                TradeStatEntry {
+                    id: "explicit.flat_fire_atk".to_string(),
+                    text: "Adds # to # Fire Damage to Attacks".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.flat_cold_atk".to_string(),
+                    text: "Adds # to # Cold Damage to Attacks".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.flat_phys_atk".to_string(),
+                    text: "Adds # to # Physical Damage to Attacks".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+                TradeStatEntry {
+                    id: "explicit.str".to_string(),
+                    text: "+# to Strength".to_string(),
+                    stat_type: "explicit".to_string(),
+                },
+            ],
+        }]);
+        dict_no_pseudo.enrich_item(&mut ring_no_pseudo);
+        crate::valuation::analyze_item(&mut ring_no_pseudo, &dict_no_pseudo);
+        let sf1 = ring_no_pseudo.valuation.expect("val").smart_filters;
+        assert!(!sf1.use_pseudo_flat_attack_damage);
+        assert!((sf1.total_flat_attack_damage - 48.5).abs() < 0.01);
+        assert!(sf1.modifier_plans[0].enabled); // Fire (18.5 avg, strongest)
+        assert!(!sf1.modifier_plans[1].enabled);
+        assert_eq!(
+            sf1.modifier_plans[1].excluded_reason.as_deref(),
+            Some("In Local Flat Dmg")
+        );
+        assert!(!sf1.modifier_plans[2].enabled);
+        assert_eq!(
+            sf1.modifier_plans[2].excluded_reason.as_deref(),
+            Some("In Local Flat Dmg")
+        );
+        assert!(sf1.modifier_plans[3].enabled); // Strength still fits!
+
+        // Case 2: Trade2 StatDictionary provides a pseudo flat attack damage stat ->
+        // enable pseudo stat and mark all individual flat attack damage mods "In Pseudo Flat Dmg".
+        let mut ring_with_pseudo = parse_poe2_item(ring_raw).expect("valid ring");
+        let dict_with_pseudo = StatDictionary::from_categories(&[
+            TradeStatCategory {
+                id: "explicit".to_string(),
+                label: "Explicit".to_string(),
+                entries: vec![
+                    TradeStatEntry {
+                        id: "explicit.flat_fire_atk".to_string(),
+                        text: "Adds # to # Fire Damage to Attacks".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.flat_cold_atk".to_string(),
+                        text: "Adds # to # Cold Damage to Attacks".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.flat_phys_atk".to_string(),
+                        text: "Adds # to # Physical Damage to Attacks".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.str".to_string(),
+                        text: "+# to Strength".to_string(),
+                        stat_type: "explicit".to_string(),
+                    },
+                ],
+            },
+            TradeStatCategory {
+                id: "pseudo".to_string(),
+                label: "Pseudo".to_string(),
+                entries: vec![TradeStatEntry {
+                    id: "pseudo.pseudo_adds_damage_to_attacks".to_string(),
+                    text: "Adds # to # Damage to Attacks".to_string(),
+                    stat_type: "pseudo".to_string(),
+                }],
+            },
+        ]);
+        dict_with_pseudo.enrich_item(&mut ring_with_pseudo);
+        crate::valuation::analyze_item(&mut ring_with_pseudo, &dict_with_pseudo);
+        let sf2 = ring_with_pseudo.valuation.expect("val").smart_filters;
+        assert!(sf2.use_pseudo_flat_attack_damage);
+        assert_eq!(
+            sf2.pseudo_flat_attack_damage_stat_id.as_deref(),
+            Some("pseudo.pseudo_adds_damage_to_attacks")
+        );
+        assert_eq!(sf2.pseudo_flat_attack_damage_min, Some(41.0));
+        for i in 0..3 {
+            assert!(!sf2.modifier_plans[i].enabled);
+            assert_eq!(
+                sf2.modifier_plans[i].excluded_reason.as_deref(),
+                Some("In Pseudo Flat Dmg")
+            );
+        }
+        assert!(sf2.modifier_plans[3].enabled);
     }
 }

@@ -126,9 +126,13 @@ export interface SmartFilterPlan {
   usePseudoResistances: boolean;
   pseudoResistanceStatId: string | null;
   pseudoResistanceMin: number | null;
+  usePseudoFlatAttackDamage?: boolean;
+  pseudoFlatAttackDamageStatId?: string | null;
+  pseudoFlatAttackDamageMin?: number | null;
   totalElementalRes: number;
   totalChaosRes: number;
   totalAttributes: number;
+  totalFlatAttackDamage?: number;
   fallbackResWeights: WeightedResistanceStat[];
   modifierPlans: ModifierFilterPlan[];
   autoPrice: AutoPricePlan;

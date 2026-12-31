@@ -514,6 +514,23 @@ export function PriceCheckTab({
                     Pseudo Ele Res ≥ {item.valuation.smartFilters.pseudoResistanceMin}%
                   </label>
                 )}
+
+                {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-orange-300">
+                    <input
+                      type="checkbox"
+                      checked={toggles.usePseudoFlatAttackDmg}
+                      onChange={(e) =>
+                        setToggles((prev) => ({
+                          ...prev,
+                          usePseudoFlatAttackDmg: e.target.checked,
+                        }))
+                      }
+                      className="accent-orange-400"
+                    />
+                    Pseudo Flat Atk Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
+                  </label>
+                )}
               </div>
 
               {/* Search controls */}
@@ -546,6 +563,10 @@ export function PriceCheckTab({
                 {selectedFilterCount +
                   (toggles.usePseudoRes &&
                   item.valuation?.smartFilters.pseudoResistanceStatId
+                    ? 1
+                    : 0) +
+                  (toggles.usePseudoFlatAttackDmg &&
+                  item.valuation?.smartFilters.pseudoFlatAttackDamageStatId
                     ? 1
                     : 0) >
                   3 && (

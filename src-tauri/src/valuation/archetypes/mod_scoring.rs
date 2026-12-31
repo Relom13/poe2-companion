@@ -47,6 +47,15 @@ pub(crate) fn is_chaos_res_mod(m: &ParsedModifier) -> Option<f64> {
     }
 }
 
+pub(crate) fn is_flat_attack_damage_mod(m: &ParsedModifier) -> Option<f64> {
+    let norm = m.normalized_text.to_ascii_lowercase();
+    if norm.contains("adds # to #") && norm.contains("damage to attacks") {
+        m.primary_value
+    } else {
+        None
+    }
+}
+
 pub(crate) fn is_attribute_mod(m: &ParsedModifier) -> Option<f64> {
     let norm = m.normalized_text.to_ascii_lowercase();
     let val = m.primary_value?;

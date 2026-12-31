@@ -657,6 +657,25 @@ export function OverlayPopup() {
                 </button>
               )}
 
+              {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setToggles((p) => ({
+                      ...p,
+                      usePseudoFlatAttackDmg: !p.usePseudoFlatAttackDmg,
+                    }))
+                  }
+                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                    toggles.usePseudoFlatAttackDmg
+                      ? "border-orange-500/50 bg-orange-950/50 text-orange-200"
+                      : "border-stone-800 bg-stone-900 text-stone-500"
+                  }`}
+                >
+                  Pseudo Flat Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
+                </button>
+              )}
+
               {item.socketsCount > 0 && (
                 <button
                   type="button"

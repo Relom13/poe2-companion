@@ -28,6 +28,8 @@ pub struct LocalScoringProfile {
     #[serde(default)]
     pub total_attributes: f64,
     #[serde(default)]
+    pub total_flat_attack_damage: f64,
+    #[serde(default)]
     pub total_dps: Option<f64>,
     #[serde(default)]
     pub armour: Option<u32>,
@@ -56,6 +58,10 @@ fn is_chaos_res_norm(norm_lower: &str) -> bool {
     norm_lower.contains("to chaos resistance")
 }
 
+fn is_flat_attack_damage_norm(norm_lower: &str) -> bool {
+    norm_lower.contains("adds # to #") && norm_lower.contains("damage to attacks")
+}
+
 fn is_attribute_norm(norm_lower: &str) -> Option<f64> {
     if norm_lower.contains("to all attributes") {
         Some(3.0)
@@ -77,11 +83,14 @@ fn is_attribute_norm(norm_lower: &str) -> Option<f64> {
     }
 }
 
-fn extract_listing_mod_profile(listing: &TradeListing) -> (HashMap<String, f64>, f64, f64, f64) {
+fn extract_listing_mod_profile(
+    listing: &TradeListing,
+) -> (HashMap<String, f64>, f64, f64, f64, f64) {
     let mut mod_values: HashMap<String, f64> = HashMap::new();
     let mut ele_res = 0.0;
     let mut chaos_res = 0.0;
     let mut attributes = 0.0;
+    let mut flat_attack_dmg = 0.0;
 
     // Exclude replaceable rune_mods so socketed runes do not artificially inflate similarity.
     let all_mods = listing
@@ -116,11 +125,14 @@ fn extract_listing_mod_profile(listing: &TradeListing) -> (HashMap<String, f64>,
         if let Some(mult) = is_attribute_norm(&norm_lower) {
             attributes += primary * mult;
         }
+        if is_flat_attack_damage_norm(&norm_lower) {
+            flat_attack_dmg += primary;
+        }
 
         *mod_values.entry(norm_lower).or_insert(0.0) += primary;
     }
 
-    (mod_values, ele_res, chaos_res, attributes)
+    (mod_values, ele_res, chaos_res, attributes, flat_attack_dmg)
 }
 
 /// Scores every fetched listing locally (0.0..=100.0) against the user's full modifier profile,
@@ -129,9 +141,11 @@ fn extract_listing_mod_profile(listing: &TradeListing) -> (HashMap<String, f64>,
 pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScoringProfile) {
     let use_ele_res_bucket = profile.total_elemental_res >= 20.0;
     let use_attr_bucket = profile.total_attributes >= 30.0;
+    let use_flat_attack_bucket = profile.total_flat_attack_damage >= 12.0;
     let has_any_signal = !profile.target_mods.is_empty()
         || use_ele_res_bucket
         || use_attr_bucket
+        || use_flat_attack_bucket
         || profile.total_chaos_res >= 15.0
         || profile.total_dps.unwrap_or(0.0) >= 80.0
         || profile.armour.unwrap_or(0) >= 100
@@ -144,7 +158,7 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
     }
 
     for listing in listings.iter_mut() {
-        let (mod_values, listing_ele_res, listing_chaos_res, listing_attrs) =
+        let (mod_values, listing_ele_res, listing_chaos_res, listing_attrs, listing_flat_attack_dmg) =
             extract_listing_mod_profile(listing);
 
         let mut total_weight = 0.0f64;
@@ -162,6 +176,9 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
                 continue;
             }
             if use_attr_bucket && is_attribute_norm(&norm_key).is_some() {
+                continue;
+            }
+            if use_flat_attack_bucket && is_flat_attack_damage_norm(&norm_key) {
                 continue;
             }
             let w = target.weight.clamp(0.5, 4.0)
@@ -236,6 +253,26 @@ pub fn score_listings_locally(listings: &mut [TradeListing], profile: &LocalScor
             earned_weight += aw * ratio;
             if ratio >= 0.70 {
                 matched_traits.push(format!("+{} Attr", listing_attrs.round() as i32));
+            }
+        }
+
+        // 4b. Total Flat Added Attack Damage bucket (cross-element + phys flat damage to attacks)
+        if use_flat_attack_bucket {
+            let fw = if profile.total_flat_attack_damage >= 45.0 {
+                2.2
+            } else if profile.total_flat_attack_damage >= 25.0 {
+                1.7
+            } else {
+                1.2
+            };
+            total_weight += fw;
+            let ratio = (listing_flat_attack_dmg / profile.total_flat_attack_damage).clamp(0.0, 1.0);
+            earned_weight += fw * ratio;
+            if ratio >= 0.70 {
+                matched_traits.push(format!(
+                    "+{} Flat Atk Dmg",
+                    listing_flat_attack_dmg.round() as i32
+                ));
             }
         }
 
@@ -520,5 +557,89 @@ mod tests {
 
         assert_eq!(neg_listings[0].similarity_score, Some(100.0));
         assert_eq!(neg_listings[1].similarity_score, Some(50.0));
+    }
+
+    #[test]
+    fn matches_cross_element_flat_attack_damage_in_local_bucket() {
+        // Target ring: Fire (18.5) + Cold (7.0) + Phys (9.0) = 34.5 total flat attack dmg + 59% Ele Res + 32 Str
+        let profile = LocalScoringProfile {
+            target_mods: vec![
+                LocalScoringMod {
+                    normalized_text: "Adds # to # Fire damage to Attacks".to_string(),
+                    value: 18.5,
+                    weight: 1.25,
+                    is_breakpoint: false,
+                    label: "Fire Atk".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "Adds # to # Cold damage to Attacks".to_string(),
+                    value: 7.0,
+                    weight: 0.75,
+                    is_breakpoint: false,
+                    label: "Cold Atk".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "Adds # to # Physical Damage to Attacks".to_string(),
+                    value: 9.0,
+                    weight: 0.75,
+                    is_breakpoint: false,
+                    label: "Phys Atk".to_string(),
+                },
+                LocalScoringMod {
+                    normalized_text: "+# to Strength".to_string(),
+                    value: 32.0,
+                    weight: 1.6,
+                    is_breakpoint: false,
+                    label: "+32 Str".to_string(),
+                },
+            ],
+            total_elemental_res: 59.0,
+            total_attributes: 32.0,
+            total_flat_attack_damage: 34.5,
+            ..Default::default()
+        };
+
+        // Comp A has Lightning (25 avg) + Phys (10 avg) = 35 flat dmg + 60% Cold/Fire res + 32 Dex
+        let comp_cross_element = mock_listing_with_mods(
+            "cross_elem",
+            &[
+                "Adds 10 to 40 Lightning damage to Attacks",
+                "Adds 8 to 12 Physical Damage to Attacks",
+                "+30% to Cold Resistance",
+                "+30% to Fire Resistance",
+                "+32 to Dexterity",
+            ],
+        );
+        // Comp B has no flat attack damage at all
+        let comp_no_flat = mock_listing_with_mods(
+            "no_flat",
+            &[
+                "+30% to Cold Resistance",
+                "+30% to Fire Resistance",
+                "+32 to Dexterity",
+            ],
+        );
+
+        let mut listings = vec![comp_cross_element, comp_no_flat];
+        score_listings_locally(&mut listings, &profile);
+
+        assert!(
+            listings[0].similarity_score.unwrap() >= 95.0,
+            "Cross-element equivalent flat attack damage ring should score >= 95%, got {:?}",
+            listings[0].similarity_score
+        );
+        assert!(
+            listings[0]
+                .matched_traits
+                .iter()
+                .any(|t| t.contains("Flat Atk Dmg")),
+            "Expected Flat Atk Dmg trait, got {:?}",
+            listings[0].matched_traits
+        );
+        assert!(
+            listings[1].similarity_score.unwrap() < 70.0,
+            "Ring missing flat attack damage should score < 70%, got {:?}",
+            listings[1].similarity_score
+        );
     }
 }

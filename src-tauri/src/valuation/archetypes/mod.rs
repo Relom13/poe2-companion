@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 #[allow(unused_imports)]
 pub(crate) use mod_scoring::{
     auto_price_unit_weight, is_attribute_mod, is_boss_variant_unique, is_chaos_res_mod,
-    is_elemental_res_mod, is_exact_breakpoint_mod, is_variant_defining_mod,
-    rare_mod_priority_score, score_tablet_mod, score_waystone_mod,
+    is_elemental_res_mod, is_exact_breakpoint_mod, is_flat_attack_damage_mod,
+    is_variant_defining_mod, rare_mod_priority_score, score_tablet_mod, score_waystone_mod,
 };
 #[allow(unused_imports)]
 pub(crate) use taxonomy::{
@@ -104,9 +104,17 @@ pub struct SmartFilterPlan {
     pub use_pseudo_resistances: bool,
     pub pseudo_resistance_stat_id: Option<String>,
     pub pseudo_resistance_min: Option<f64>,
+    #[serde(default)]
+    pub use_pseudo_flat_attack_damage: bool,
+    #[serde(default)]
+    pub pseudo_flat_attack_damage_stat_id: Option<String>,
+    #[serde(default)]
+    pub pseudo_flat_attack_damage_min: Option<f64>,
     pub total_elemental_res: f64,
     pub total_chaos_res: f64,
     pub total_attributes: f64,
+    #[serde(default)]
+    pub total_flat_attack_damage: f64,
     pub fallback_res_weights: Vec<WeightedResistanceStat>,
     pub modifier_plans: Vec<ModifierFilterPlan>,
     pub auto_price: AutoPricePlan,

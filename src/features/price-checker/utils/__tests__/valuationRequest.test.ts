@@ -5,6 +5,7 @@ import {
   buildBroadenedTradeRequest,
   buildLocalScoringProfile,
   buildSelectionsForPreset,
+  buildTradeSearchRequest,
   canAutoBroadenRequest,
   initSmartToggles,
   pickBetterProbeResponse,
@@ -327,5 +328,76 @@ describe("shouldRunPermutationProbe & pickBetterProbeResponse", () => {
     const picked = pickBetterProbeResponse(pass1, pass2);
     expect(picked.priceEstimate?.quickSellExalted).toBe(45);
     expect(picked.simplificationNote).toContain("2-Pass");
+  });
+
+  it("wires pseudo flat attack damage without double-filtering individual flat attack mods", () => {
+    const item = makeRareGloves();
+    item.modifiers.push(
+      {
+        id: "m_fire_atk",
+        kind: "prefix",
+        text: "Adds 13 to 24 Fire damage to Attacks",
+        normalizedText: "Adds # to # Fire damage to Attacks",
+        values: [13, 24],
+        primaryValue: 18.5,
+        tier: 4,
+        isFractured: false,
+        rollMin: null,
+        rollMax: null,
+        rollPercentile: null,
+        isOverRolled: false,
+        isUnscalable: false,
+        modName: null,
+        tags: [],
+        tradeStatId: "explicit.stat_fire_atk",
+        tradeStatText: "Adds # to # Fire damage to Attacks",
+      },
+      {
+        id: "m_cold_atk",
+        kind: "prefix",
+        text: "Adds 10 to 18 Cold damage to Attacks",
+        normalizedText: "Adds # to # Cold damage to Attacks",
+        values: [10, 18],
+        primaryValue: 14,
+        tier: 5,
+        isFractured: false,
+        rollMin: null,
+        rollMax: null,
+        rollPercentile: null,
+        isOverRolled: false,
+        isUnscalable: false,
+        modName: null,
+        tags: [],
+        tradeStatId: "explicit.stat_cold_atk",
+        tradeStatText: "Adds # to # Cold damage to Attacks",
+      }
+    );
+    item.valuation!.smartFilters.usePseudoFlatAttackDamage = true;
+    item.valuation!.smartFilters.pseudoFlatAttackDamageStatId =
+      "pseudo.pseudo_adds_damage_to_attacks";
+    item.valuation!.smartFilters.pseudoFlatAttackDamageMin = 27;
+    item.valuation!.smartFilters.totalFlatAttackDamage = 32.5;
+
+    const toggles = initSmartToggles(item);
+    expect(toggles.usePseudoFlatAttackDmg).toBe(true);
+
+    const selections = buildSelectionsForPreset(item, "smart");
+    selections["m_fire_atk"] = { enabled: true, min: "16" };
+    selections["m_cold_atk"] = { enabled: true, min: "12" };
+
+    const req = buildTradeSearchRequest({
+      item,
+      league: "Standard",
+      statusOption: "securable",
+      selections,
+      toggles,
+    });
+
+    expect(
+      req.filters.some((f) => f.statId === "pseudo.pseudo_adds_damage_to_attacks" && f.min === 27)
+    ).toBe(true);
+    expect(req.filters.some((f) => f.statId === "explicit.stat_fire_atk")).toBe(false);
+    expect(req.filters.some((f) => f.statId === "explicit.stat_cold_atk")).toBe(false);
+    expect(req.localScoring?.totalFlatAttackDamage).toBe(32.5);
   });
 });
