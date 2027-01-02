@@ -499,6 +499,8 @@ export function MainDashboard() {
               setStatusOption={pricing.setStatusOption}
               modPlanMap={pricing.modPlanMap}
               selectedFilterCount={pricing.selectedFilterCount}
+              lastSearchRequest={pricing.lastSearchRequest}
+              lastSearchMode={pricing.lastSearchMode}
               tradeResult={pricing.tradeResult}
               economyHint={pricing.economyHint}
               minSellValueExalted={config?.minStashValueExalted ?? 5}

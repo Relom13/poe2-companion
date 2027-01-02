@@ -28,6 +28,7 @@ import { useTradePricing } from "../core/hooks/useTradePricing";
 import { ItemHeader } from "../features/price-checker/components/ItemHeader";
 import { QuickVerdictBanner } from "../features/price-checker/components/QuickVerdictBanner";
 import { ModifierRow } from "../features/price-checker/components/ModifierRow";
+import { SearchParamsCard } from "../features/price-checker/components/SearchParamsCard";
 import { TradeResults } from "../features/price-checker/components/TradeResults";
 import {
   WaystoneSafetyCard,
@@ -758,14 +759,28 @@ export function OverlayPopup() {
               </button>
             </div>
 
-            {pricing.tradeResult && (
+            {pricing.tradeResult ? (
               <TradeResults
                 result={pricing.tradeResult}
+                searchRequest={pricing.lastSearchRequest}
+                searchItem={item}
+                searchMode={pricing.lastSearchMode}
                 onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
                 onBroadenSearch={pricing.handleBroadenSearch}
                 broadening={pricing.broadening}
                 compact
               />
+            ) : (
+              pricing.searching &&
+              pricing.lastSearchRequest && (
+                <SearchParamsCard
+                  request={pricing.lastSearchRequest}
+                  item={item}
+                  searchMode={pricing.lastSearchMode}
+                  searching
+                  compact
+                />
+              )
             )}
           </>
         )}

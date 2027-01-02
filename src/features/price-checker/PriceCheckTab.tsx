@@ -5,6 +5,7 @@ import { SAMPLE_ITEMS } from "../../data/sampleItems";
 import { ItemHeader } from "./components/ItemHeader";
 import { QuickVerdictBanner } from "./components/QuickVerdictBanner";
 import { ModifierRow } from "./components/ModifierRow";
+import { SearchParamsCard } from "./components/SearchParamsCard";
 import { TradeResults } from "./components/TradeResults";
 import {
   WaystoneSafetyCard,
@@ -18,6 +19,7 @@ import { BasePotentialCard } from "../crafting/components/BasePotentialCard";
 import { CorruptionPotentialCard } from "../crafting/components/CorruptionPotentialCard";
 import { CraftPotentialCard } from "../crafting/components/CraftPotentialCard";
 import type { FilterPresetMode, SmartToggleState } from "./utils/valuationRequest";
+import type { SearchParamMode } from "./utils/searchParamsSummary";
 import type {
   CorruptedJackpotInspection,
   EconomyPriceHint,
@@ -26,6 +28,7 @@ import type {
   ParsedItem,
   PolishRoiComparison,
   RateLimitSnapshot,
+  TradeSearchRequest,
   TradeSearchResponse,
   TradeStatusOption,
 } from "../../core/types";
@@ -43,6 +46,8 @@ interface Props {
   setStatusOption: Dispatch<SetStateAction<TradeStatusOption>>;
   modPlanMap: Map<string, NonNullable<ParsedItem["valuation"]>["smartFilters"]["modifierPlans"][number]>;
   selectedFilterCount: number;
+  lastSearchRequest?: TradeSearchRequest | null;
+  lastSearchMode?: SearchParamMode | null;
   tradeResult: TradeSearchResponse | null;
   economyHint?: EconomyPriceHint | null;
   minSellValueExalted?: number;
@@ -77,6 +82,8 @@ export function PriceCheckTab({
   setStatusOption,
   modPlanMap,
   selectedFilterCount,
+  lastSearchRequest = null,
+  lastSearchMode = null,
   tradeResult,
   economyHint = null,
   minSellValueExalted = 5,
@@ -647,10 +654,25 @@ export function PriceCheckTab({
             {tradeResult ? (
               <TradeResults
                 result={tradeResult}
+                searchRequest={lastSearchRequest}
+                searchItem={item}
+                searchMode={lastSearchMode}
                 onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
                 onBroadenSearch={onBroadenSearch}
                 broadening={broadening}
               />
+            ) : searching && lastSearchRequest ? (
+              <div className="space-y-3">
+                <SearchParamsCard
+                  request={lastSearchRequest}
+                  item={item}
+                  searchMode={lastSearchMode}
+                  searching
+                />
+                <div className="rounded-xl border border-dashed border-stone-800 bg-stone-900/30 p-6 text-center text-xs text-stone-400">
+                  Querying PoE 2 Trade2 API...
+                </div>
+              </div>
             ) : (
               <div className="rounded-xl border border-dashed border-stone-800 bg-stone-900/30 p-8 text-center text-xs text-stone-500">
                 Check the stats you want to compare on the left and click{" "}

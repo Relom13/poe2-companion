@@ -9,7 +9,15 @@ import {
   SlidersHorizontal,
   TrendingUp,
 } from "lucide-react";
-import type { ListingMod, TradeListing, TradeSearchResponse } from "../../../core/types";
+import type {
+  ListingMod,
+  ParsedItem,
+  TradeListing,
+  TradeSearchRequest,
+  TradeSearchResponse,
+} from "../../../core/types";
+import type { SearchParamMode } from "../utils/searchParamsSummary";
+import { SearchParamsCard } from "./SearchParamsCard";
 
 function formatRelativeTime(iso: string): string {
   if (!iso) return "";
@@ -49,6 +57,9 @@ function statusBadgeText(status: string): string {
 
 interface Props {
   result: TradeSearchResponse;
+  searchRequest?: TradeSearchRequest | null;
+  searchItem?: ParsedItem | null;
+  searchMode?: SearchParamMode | null;
   onOpenExternal: (url: string) => void;
   onBroadenSearch?: () => void;
   broadening?: boolean;
@@ -57,6 +68,9 @@ interface Props {
 
 export function TradeResults({
   result,
+  searchRequest = null,
+  searchItem = null,
+  searchMode = null,
   onOpenExternal,
   onBroadenSearch,
   broadening = false,
@@ -325,6 +339,16 @@ export function TradeResults({
           </div>
         )}
       </div>
+
+      {searchRequest && (
+        <SearchParamsCard
+          request={searchRequest}
+          item={searchItem}
+          complexityLevel={result.queryComplexityLevel ?? 0}
+          searchMode={searchMode}
+          compact={compact}
+        />
+      )}
 
       {result.total <= 2 && onBroadenSearch && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 text-xs">

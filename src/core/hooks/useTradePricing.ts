@@ -17,6 +17,7 @@ import {
   type FilterPresetMode,
   type SmartToggleState,
 } from "../../features/price-checker/utils/valuationRequest";
+import type { SearchParamMode } from "../../features/price-checker/utils/searchParamsSummary";
 import { formatExaltedEquivalent } from "../../features/stash-valuator/utils/stashSync";
 import type {
   CorruptedJackpotInspection,
@@ -79,6 +80,9 @@ export function useTradePricing({
     useState<TradeStatusOption>(defaultStatusOption);
   const [lastSearchRequest, setLastSearchRequest] =
     useState<TradeSearchRequest | null>(null);
+  const [lastSearchMode, setLastSearchMode] = useState<SearchParamMode | null>(
+    null
+  );
   const [tradeResult, setTradeResult] = useState<TradeSearchResponse | null>(null);
   const [economyHint, setEconomyHint] = useState<EconomyPriceHint | null>(null);
   const [jackpotInspection, setJackpotInspection] =
@@ -151,6 +155,7 @@ export function useTradePricing({
     setToggles(initSmartToggles(next));
     setTradeResult(null);
     setLastSearchRequest(null);
+    setLastSearchMode(null);
     setJackpotInspection(null);
     setPolishRoi(null);
     setSearching(false);
@@ -237,6 +242,7 @@ export function useTradePricing({
         statusOption,
       });
       setLastSearchRequest(req);
+      setLastSearchMode("auto");
       let res = await api.searchTradePrice(req);
       if (gen !== requestGenRef.current) return;
       let latestRateLimit = res.rateLimit;
@@ -318,6 +324,7 @@ export function useTradePricing({
         toggles,
       });
       setLastSearchRequest(req);
+      setLastSearchMode("custom");
       const res = await api.searchTradePrice(req);
       if (gen !== requestGenRef.current) return;
       setTradeResult(res);
@@ -362,6 +369,7 @@ export function useTradePricing({
         getFilterPriorityMap(item)
       );
       setLastSearchRequest(broadened);
+      setLastSearchMode("broaden");
       const res = await api.searchTradePrice(broadened);
       if (gen !== requestGenRef.current) return;
       setTradeResult(res);
@@ -449,6 +457,8 @@ export function useTradePricing({
         tradeResult !== null &&
         lastSearchRequest !== null &&
         JSON.stringify(lastSearchRequest) === JSON.stringify(baseReq);
+      let executedBaseReq = baseReq;
+      let executedFinReq = finReq;
       let baseRes = canReuseBase
         ? tradeResult
         : await api.searchTradePrice(baseReq);
@@ -467,6 +477,7 @@ export function useTradePricing({
           getFilterPriorityMap(item)
         );
         if (JSON.stringify(broadenedBase) !== JSON.stringify(baseReq)) {
+          executedBaseReq = broadenedBase;
           baseRes = await api.searchTradePrice(broadenedBase);
           if (gen !== requestGenRef.current) return;
           onRateLimitUpdate?.(baseRes.rateLimit);
@@ -487,6 +498,7 @@ export function useTradePricing({
           getFilterPriorityMap(item)
         );
         if (JSON.stringify(broadenedFin) !== JSON.stringify(finReq)) {
+          executedFinReq = broadenedFin;
           finRes = await api.searchTradePrice(broadenedFin);
           if (gen !== requestGenRef.current) return;
           onRateLimitUpdate?.(finRes.rateLimit);
@@ -522,11 +534,14 @@ export function useTradePricing({
 
         const bestRes = worthPolishing ? finRes : baseRes;
         setTradeResult(bestRes);
-        setLastSearchRequest(worthPolishing ? finReq : baseReq);
+        setLastSearchRequest(worthPolishing ? executedFinReq : executedBaseReq);
+        setLastSearchMode("polish_roi");
         onValued?.(item, bestRes.priceEstimate!, "auto");
       } else {
         const fallbackRes = finRes.priceEstimate ? finRes : baseRes;
         setTradeResult(fallbackRes);
+        setLastSearchRequest(finRes.priceEstimate ? executedFinReq : executedBaseReq);
+        setLastSearchMode("polish_roi");
         if (fallbackRes.priceEstimate) {
           onValued?.(item, fallbackRes.priceEstimate, "auto");
         }
@@ -568,6 +583,7 @@ export function useTradePricing({
     statusOption,
     setStatusOption,
     lastSearchRequest,
+    lastSearchMode,
     tradeResult,
     economyHint,
     jackpotInspection,
