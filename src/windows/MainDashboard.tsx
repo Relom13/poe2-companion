@@ -393,14 +393,18 @@ export function MainDashboard() {
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-lowest px-4 py-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-none border border-primary/50 bg-surface-container">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center border border-primary/40 bg-surface-container">
             <Sparkles className="h-3.5 w-3.5 text-primary" />
           </div>
-          <h1 className="truncate font-display text-xl font-medium tracking-tight text-primary">
+          <h1 className="truncate font-display text-lg font-medium tracking-tight text-primary">
             PoE 2 Companion
           </h1>
-          <span className="hidden sm:inline-flex items-center gap-1 rounded-none border border-emerald-500/35 bg-emerald-950/60 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-            <ShieldCheck className="h-3 w-3" /> Zero-Ban
+          <span
+            className="hidden sm:inline-flex items-center gap-1 pl-1 font-mono text-[10px] uppercase tracking-wider text-outline"
+            title="Zero-Ban Architecture — read-only clipboard & official public APIs only"
+          >
+            <ShieldCheck className="h-3 w-3 text-outline" />
+            <span>Zero-Ban</span>
           </span>
         </div>
 
@@ -409,7 +413,7 @@ export function MainDashboard() {
             <select
               value={config.league}
               onChange={(e) => handleConfigPatch({ league: e.target.value })}
-              className="rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs text-stone-200 focus:border-amber-500 focus:outline-none"
+              className="border border-outline-variant bg-surface-container-low px-2.5 py-1 text-xs text-on-surface focus:border-primary focus:outline-none"
             >
               {metadata.leagues.map((lg) => (
                 <option key={lg.id} value={lg.id}>
@@ -423,7 +427,7 @@ export function MainDashboard() {
 
           <button
             onClick={() => setShowPasteModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-xs font-medium text-stone-200 hover:border-amber-500/50 hover:text-amber-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 border border-transparent px-2.5 py-1 text-xs font-medium text-on-surface-variant hover:border-outline-variant hover:bg-surface-container-low hover:text-on-surface transition-colors cursor-pointer"
           >
             <ClipboardPaste className="h-3.5 w-3.5" />
             <span>Paste / Test Item</span>
@@ -432,7 +436,7 @@ export function MainDashboard() {
           <button
             onClick={() => api.toggleOverlayWindow()}
             title={`Toggle Overlay (${config?.overlayShortcut ?? "Alt+Q"})`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900/50 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 border border-primary/50 bg-transparent px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
           >
             <Layers className="h-3.5 w-3.5" />
             <span>Overlay ({config?.overlayShortcut ?? "Alt+Q"})</span>
@@ -442,33 +446,57 @@ export function MainDashboard() {
 
       <div className="flex min-h-0 flex-1">
         {/* Sidebar */}
-        <aside className="flex w-52 flex-col justify-between border-r border-outline-variant bg-surface-container-lowest p-3">
-          <nav className="space-y-1">
-            <NavButton active={tab === "price"} onClick={() => setTab("price")} icon={Search} label="Price Checker" />
-            <NavButton active={tab === "stash"} onClick={() => setTab("stash")} icon={Archive} label="Stash Valuator" />
-            <NavButton active={tab === "craft"} onClick={() => setTab("craft")} icon={Hammer} label="Crafting" />
-            <NavButton active={tab === "build"} onClick={() => setTab("build")} icon={Compass} label="Build Guide" />
-            <NavButton active={tab === "session"} onClick={() => setTab("session")} icon={Activity} label="Session & Sales" badge="New" />
-            <NavButton active={tab === "economy"} onClick={() => setTab("economy")} icon={Coins} label="Economy" badge="New" />
-            <NavButton active={tab === "history"} onClick={() => setTab("history")} icon={History} label={`History (${history.length})`} />
-            <NavButton active={tab === "settings"} onClick={() => setTab("settings")} icon={Settings} label="Settings" />
+        <aside className="flex w-52 flex-col justify-between border-r border-outline-variant bg-surface-container-lowest px-2.5 py-3">
+          <nav className="space-y-4">
+            <div>
+              <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-widest text-outline">
+                Core
+              </p>
+              <div className="space-y-0.5">
+                <NavButton active={tab === "price"} onClick={() => setTab("price")} icon={Search} label="Price Checker" />
+                <NavButton active={tab === "stash"} onClick={() => setTab("stash")} icon={Archive} label="Stash Valuator" />
+                <NavButton active={tab === "craft"} onClick={() => setTab("craft")} icon={Hammer} label="Crafting" />
+                <NavButton active={tab === "build"} onClick={() => setTab("build")} icon={Compass} label="Build Guide" />
+              </div>
+            </div>
+
+            <div>
+              <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-widest text-outline">
+                Tools
+              </p>
+              <div className="space-y-0.5">
+                <NavButton active={tab === "session"} onClick={() => setTab("session")} icon={Activity} label="Session & Sales" />
+                <NavButton active={tab === "economy"} onClick={() => setTab("economy")} icon={Coins} label="Economy" />
+                <NavButton active={tab === "history"} onClick={() => setTab("history")} icon={History} label="History" count={history.length} />
+                <NavButton active={tab === "settings"} onClick={() => setTab("settings")} icon={Settings} label="Settings" />
+              </div>
+            </div>
           </nav>
 
-          <div className="space-y-2 rounded-lg border border-stone-800/80 bg-stone-900/40 p-2.5 text-[10px] text-stone-400">
-            <div className="flex items-center justify-between">
-              <span>Stats Dict</span>
-              <span className="font-mono text-stone-200">
-                {metadata?.statsCount ? metadata.statsCount.toLocaleString() : "Not synced"}
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-2 border-t border-outline-variant/60 px-1.5 pt-2.5 text-[11px] text-outline">
             <button
               onClick={handleRefreshMetadata}
               disabled={syncingMeta}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-stone-700 bg-stone-800/80 px-2 py-1 text-[11px] font-medium text-stone-200 hover:border-amber-500/40 disabled:opacity-50 cursor-pointer"
+              title={
+                metadata?.statsCount
+                  ? `Trade2 dictionary synced (${metadata.statsCount.toLocaleString()} stats across ${metadata.leaguesCount} leagues) — click to refresh`
+                  : "Sync PoE 2 Trade leagues and stat dictionary"
+              }
+              className="inline-flex items-center gap-1.5 text-on-surface-variant hover:text-primary disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <RefreshCw className={`h-3 w-3 ${syncingMeta ? "animate-spin" : ""}`} />
-              <span>{syncingMeta ? "Syncing..." : "Sync Trade2 Data"}</span>
+              <RefreshCw className={`h-3 w-3 ${syncingMeta ? "animate-spin text-primary" : ""}`} />
+              <span>{syncingMeta ? "Syncing..." : "Sync Trade2"}</span>
             </button>
+            <span
+              className="font-mono text-[10px] text-outline"
+              title={
+                metadata?.statsCount
+                  ? `${metadata.statsCount.toLocaleString()} Trade2 stats loaded`
+                  : "Trade2 stats not synced yet"
+              }
+            >
+              {metadata?.statsCount ? metadata.statsCount.toLocaleString() : "—"}
+            </span>
           </div>
         </aside>
 
@@ -640,30 +668,34 @@ function NavButton({
   onClick,
   icon: Icon,
   label,
-  badge,
+  count,
 }: {
   active: boolean;
   onClick: () => void;
   icon: typeof Search;
   label: string;
-  badge?: string;
+  count?: number;
 }) {
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-none px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+      className={`flex w-full items-center justify-between border-l-2 px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
         active
-          ? "bg-surface-container text-primary border border-outline-variant border-l-2 border-l-primary"
-          : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface border border-transparent"
+          ? "border-l-primary bg-surface-container text-primary"
+          : "border-l-transparent text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
       }`}
     >
       <span className="flex items-center gap-2">
-        <Icon className="h-3.5 w-3.5" />
+        <Icon className="h-3.5 w-3.5 shrink-0" />
         <span>{label}</span>
       </span>
-      {badge && (
-        <span className="rounded-none border border-outline-variant bg-surface-container-high px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-primary">
-          {badge}
+      {count !== undefined && (
+        <span
+          className={`font-mono text-[11px] ${
+            active ? "text-on-surface-variant" : "text-outline"
+          }`}
+        >
+          {count}
         </span>
       )}
     </button>

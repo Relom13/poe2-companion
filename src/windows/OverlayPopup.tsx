@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  ChevronDown,
+  ChevronUp,
   Compass,
   Grid,
   GripHorizontal,
@@ -9,6 +11,7 @@ import {
   Pin,
   PinOff,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
@@ -27,22 +30,13 @@ import { RateLimitBadge } from "../core/components/RateLimitBadge";
 import { useTradePricing } from "../core/hooks/useTradePricing";
 import { ItemHeader } from "../features/price-checker/components/ItemHeader";
 import { QuickVerdictBanner } from "../features/price-checker/components/QuickVerdictBanner";
+import { ItemInsightsAccordion } from "../features/price-checker/components/ItemInsightsAccordion";
 import { ModifierRow } from "../features/price-checker/components/ModifierRow";
 import { SearchParamsCard } from "../features/price-checker/components/SearchParamsCard";
 import { TradeResults } from "../features/price-checker/components/TradeResults";
-import {
-  WaystoneSafetyCard,
-  type WaystoneSafetyReport,
-} from "../features/price-checker/components/WaystoneSafetyCard";
-import { BasePotentialCard } from "../features/crafting/components/BasePotentialCard";
-import { CorruptionPotentialCard } from "../features/crafting/components/CorruptionPotentialCard";
-import { CraftPotentialCard } from "../features/crafting/components/CraftPotentialCard";
-import { OverlayCraftingCard } from "../features/crafting/components/OverlayCraftingCard";
+import type { WaystoneSafetyReport } from "../features/price-checker/components/WaystoneSafetyCard";
 import { OverlayBuildCard } from "../features/build-guide/components/OverlayBuildCard";
-import {
-  BuildCompareCard,
-  type BuildUpgradeReport,
-} from "../features/build-guide/components/BuildCompareCard";
+import type { BuildUpgradeReport } from "../features/build-guide/components/BuildCompareCard";
 import { OverlayTradeWhisperCard } from "../features/stash-valuator/components/OverlayTradeWhisperCard";
 import { OverlayPickListView } from "./components/OverlayPickListView";
 import type {
@@ -88,6 +82,7 @@ export function OverlayPopup() {
   const [buildReport, setBuildReport] = useState<BuildUpgradeReport | null>(null);
   const [rateLimit, setRateLimit] = useState<RateLimitSnapshot | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const handleValued = useCallback(
     (valuedItem: ParsedItem, priceEstimate: PriceEstimate, source: "auto" | "custom") => {
@@ -112,6 +107,7 @@ export function OverlayPopup() {
       setItem(next);
       resetForItem(next);
       setErrorMsg(null);
+      setFiltersOpen(false);
     },
     [resetForItem]
   );
@@ -432,46 +428,23 @@ export function OverlayPopup() {
               compact
             />
 
-            {waystoneReport && (
-              <WaystoneSafetyCard report={waystoneReport} compact />
-            )}
-
-            {buildReport && (
-              <BuildCompareCard report={buildReport} compact />
-            )}
-
-            {item.valuation?.basePotential && (
-              <BasePotentialCard report={item.valuation.basePotential} compact />
-            )}
-
-            {item.valuation?.corruptionPotential && (
-              <CorruptionPotentialCard
-                report={item.valuation.corruptionPotential}
-                inspection={pricing.jackpotInspection}
-                inspecting={pricing.inspectingJackpots}
-                onInspectJackpots={pricing.handleInspectCorruptedJackpots}
-                onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
-                disabled={rateLimit?.status === "circuit_open"}
-                compact
-              />
-            )}
-
-            {item.valuation?.craftPotential?.hasHiddenPotential && (
-              <CraftPotentialCard
-                report={item.valuation.craftPotential}
-                polishRoi={pricing.polishRoi}
-                checkingPolishRoi={pricing.checkingPolishRoi}
-                onComparePolishRoi={pricing.handleComparePolishRoi}
-                onApplyPreset={pricing.handleApplyCraftPreset}
-                disabled={rateLimit?.status === "circuit_open"}
-                compact
-              />
-            )}
-
-            <OverlayCraftingCard
+            <ItemInsightsAccordion
               item={item}
+              waystoneReport={waystoneReport}
+              buildReport={buildReport}
+              jackpotInspection={pricing.jackpotInspection}
+              inspectingJackpots={pricing.inspectingJackpots}
+              polishRoi={pricing.polishRoi}
+              checkingPolishRoi={pricing.checkingPolishRoi}
+              rateLimitDisabled={rateLimit?.status === "circuit_open"}
+              onInspectJackpots={pricing.handleInspectCorruptedJackpots}
+              onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
+              onApplyCraftPreset={pricing.handleApplyCraftPreset}
+              onComparePolishRoi={pricing.handleComparePolishRoi}
+              showOverlayCrafting
               league={config?.league ?? "Standard"}
               onOpenDashboard={() => api.showMainWindow()}
+              compact
             />
 
             {errorMsg && (
@@ -480,263 +453,8 @@ export function OverlayPopup() {
               </div>
             )}
 
-            {item.modifiers.length > 0 && (
-              <div className="space-y-1">
-                {item.modifiers.map((mod) => (
-                  <ModifierRow
-                    key={mod.id}
-                    modifier={mod}
-                    selection={selections[mod.id] ?? { enabled: false, min: "" }}
-                    plan={pricing.modPlanMap.get(mod.id)}
-                    onChange={(next) =>
-                      setSelections((prev) => ({ ...prev, [mod.id]: next }))
-                    }
-                    compact
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Compact active Smart Equipment / Base filters bar */}
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-stone-800/80 bg-stone-950/70 px-2 py-1.5 text-[10px]">
-              <span className="font-semibold uppercase tracking-wider text-stone-500 mr-0.5">
-                Active:
-              </span>
-
-              {item.rarity !== "unique" && item.valuation?.smartFilters.categoryFilter && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({ ...p, useCategorySearch: !p.useCategorySearch }))
-                  }
-                  className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 font-medium text-amber-200 cursor-pointer"
-                >
-                  {toggles.useCategorySearch
-                    ? `Slot: ${item.itemClass}`
-                    : `Base: ${item.baseType}`}
-                </button>
-              )}
-
-              {item.rarity === "normal" && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({
-                      ...p,
-                      rarityFilter: p.rarityFilter === "normal" ? null : "normal",
-                    }))
-                  }
-                  className={`rounded border px-1.5 py-0.5 font-medium cursor-pointer ${
-                    toggles.rarityFilter === "normal"
-                      ? "border-amber-500/50 bg-amber-950/60 text-amber-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Rarity: Normal
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() =>
-                  setToggles((p) => ({
-                    ...p,
-                    corruptedFilter: p.corruptedFilter === null ? item.flags.corrupted : null,
-                  }))
-                }
-                className={`rounded border px-1.5 py-0.5 cursor-pointer ${
-                  toggles.corruptedFilter !== null
-                    ? "border-stone-700 bg-stone-900 text-stone-200"
-                    : "border-stone-800 bg-stone-900 text-stone-500"
-                }`}
-              >
-                Corrupted:{" "}
-                {toggles.corruptedFilter !== null
-                  ? toggles.corruptedFilter
-                    ? "Yes"
-                    : "No"
-                  : "Any"}
-              </button>
-
-              {item.itemLevel !== null && (
-                <button
-                  type="button"
-                  onClick={() => setToggles((p) => ({ ...p, useMinIlvl: !p.useMinIlvl }))}
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.useMinIlvl
-                      ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  iLvl ≥ {toggles.minIlvlValue ?? item.itemLevel}
-                </button>
-              )}
-
-              {(item.valuation?.smartFilters.minTotalDps ||
-                item.valuation?.smartFilters.minPhysicalDps) && (
-                <button
-                  type="button"
-                  onClick={() => setToggles((p) => ({ ...p, useMinDps: !p.useMinDps }))}
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.useMinDps
-                      ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  {item.valuation.smartFilters.minPhysicalDps
-                    ? `pDPS ≥ ${item.valuation.smartFilters.minPhysicalDps}`
-                    : `DPS ≥ ${item.valuation.smartFilters.minTotalDps}`}
-                </button>
-              )}
-
-              {(item.valuation?.smartFilters.minArmour ||
-                item.valuation?.smartFilters.minEvasion ||
-                item.valuation?.smartFilters.minEnergyShield) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({ ...p, useMinDefence: !p.useMinDefence }))
-                  }
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.useMinDefence
-                      ? toggles.useFinishedPolishStats
-                        ? "border-emerald-500/50 bg-emerald-950/50 text-emerald-200"
-                        : "border-amber-500/50 bg-amber-950/50 text-amber-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  {toggles.useFinishedPolishStats &&
-                  item.valuation?.craftPotential?.finishedProjection
-                    ? [
-                        item.valuation.craftPotential.finishedProjection.finishedEs &&
-                          `Finished ES ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEs * 0.88)}`,
-                        item.valuation.craftPotential.finishedProjection.finishedEv &&
-                          `Finished EV ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEv * 0.88)}`,
-                        item.valuation.craftPotential.finishedProjection.finishedAr &&
-                          `Finished AR ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedAr * 0.88)}`,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
-                    : [
-                        item.valuation.smartFilters.minArmour &&
-                          `Armour ≥ ${item.valuation.smartFilters.minArmour}`,
-                        item.valuation.smartFilters.minEvasion &&
-                          `Evasion ≥ ${item.valuation.smartFilters.minEvasion}`,
-                        item.valuation.smartFilters.minEnergyShield &&
-                          `ES ≥ ${item.valuation.smartFilters.minEnergyShield}`,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                </button>
-              )}
-
-              {item.valuation?.smartFilters.minSpirit && (
-                <button
-                  type="button"
-                  onClick={() => setToggles((p) => ({ ...p, useMinSpirit: !p.useMinSpirit }))}
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.useMinSpirit
-                      ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Spirit ≥ {item.valuation.smartFilters.minSpirit}
-                </button>
-              )}
-
-              {item.valuation?.smartFilters.pseudoResistanceMin && (
-                <button
-                  type="button"
-                  onClick={() => setToggles((p) => ({ ...p, usePseudoRes: !p.usePseudoRes }))}
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.usePseudoRes
-                      ? "border-emerald-500/50 bg-emerald-950/50 text-emerald-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Pseudo Res ≥ {item.valuation.smartFilters.pseudoResistanceMin}%
-                </button>
-              )}
-
-              {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({
-                      ...p,
-                      usePseudoFlatAttackDmg: !p.usePseudoFlatAttackDmg,
-                    }))
-                  }
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.usePseudoFlatAttackDmg
-                      ? "border-orange-500/50 bg-orange-950/50 text-orange-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Pseudo Flat Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
-                </button>
-              )}
-
-              {item.valuation?.smartFilters.pseudoAttributesMin && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({
-                      ...p,
-                      usePseudoAttr: !p.usePseudoAttr,
-                    }))
-                  }
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.usePseudoAttr
-                      ? "border-sky-500/50 bg-sky-950/50 text-sky-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
-                </button>
-              )}
-
-              {item.socketsCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setToggles((p) => ({ ...p, useMinSockets: !p.useMinSockets }))
-                  }
-                  className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
-                    toggles.useMinSockets
-                      ? "border-cyan-500/50 bg-cyan-950/50 text-cyan-200"
-                      : "border-stone-800 bg-stone-900 text-stone-500"
-                  }`}
-                >
-                  Sockets ≥ {item.socketsCount}
-                </button>
-              )}
-            </div>
-
-            <div className="inline-flex w-full rounded-lg border border-stone-800 bg-stone-950 p-0.5 text-[10px]">
-              {(
-                [
-                  { id: "securable", label: "Instant" },
-                  { id: "online", label: "Online" },
-                  { id: "any", label: "Any" },
-                ] as Array<{ id: TradeStatusOption; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => pricing.setStatusOption(opt.id)}
-                  className={`flex-1 rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
-                    pricing.statusOption === opt.id
-                      ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
-                      : "text-stone-400 hover:text-stone-200 border border-transparent"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex gap-1.5">
+            {/* Primary 2-second action bar: Auto-Price + Collapsible Filters & Mods */}
+            <div className="flex items-stretch gap-1.5">
               <button
                 type="button"
                 onClick={pricing.handleAutoPrice}
@@ -749,15 +467,297 @@ export function OverlayPopup() {
               </button>
               <button
                 type="button"
-                onClick={pricing.handleSearchTrade}
-                disabled={pricing.searching || rateLimitBlocked}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-700 bg-stone-900 px-2.5 py-2 text-xs font-medium text-stone-200 hover:border-amber-500/50 disabled:opacity-50 transition-colors cursor-pointer"
-                title="Search with manual checkboxes"
+                onClick={() => setFiltersOpen((v) => !v)}
+                aria-expanded={filtersOpen}
+                className={`inline-flex items-center justify-center gap-1 border px-2.5 py-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                  filtersOpen
+                    ? "border-amber-500/45 bg-amber-950/35 text-amber-200"
+                    : "border-stone-800 bg-stone-900/80 text-stone-300 hover:border-stone-700 hover:text-stone-100"
+                }`}
+                title="Toggle modifier checklist, smart filters, listing status, and custom search"
               >
-                <Search className="h-3.5 w-3.5" />
-                <span>Custom</span>
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>Filters &amp; Mods ({item.modifiers.length})</span>
+                {filtersOpen ? (
+                  <ChevronUp className="h-3 w-3 opacity-75" />
+                ) : (
+                  <ChevronDown className="h-3 w-3 opacity-75" />
+                )}
               </button>
             </div>
+
+            {filtersOpen && (
+              <div className="space-y-2 border border-stone-800 bg-stone-950/60 p-2">
+                {item.modifiers.length > 0 && (
+                  <div className="space-y-1">
+                    {item.modifiers.map((mod) => (
+                      <ModifierRow
+                        key={mod.id}
+                        modifier={mod}
+                        selection={selections[mod.id] ?? { enabled: false, min: "" }}
+                        plan={pricing.modPlanMap.get(mod.id)}
+                        onChange={(next) =>
+                          setSelections((prev) => ({ ...prev, [mod.id]: next }))
+                        }
+                        compact
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Compact active Smart Equipment / Base filters bar */}
+                <div className="flex flex-wrap items-center gap-1.5 border border-stone-800/80 bg-stone-950/70 px-2 py-1.5 text-[10px]">
+                  <span className="font-semibold uppercase tracking-wider text-stone-500 mr-0.5">
+                    Active:
+                  </span>
+
+                  {item.rarity !== "unique" && item.valuation?.smartFilters.categoryFilter && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({ ...p, useCategorySearch: !p.useCategorySearch }))
+                      }
+                      className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 font-medium text-amber-200 cursor-pointer"
+                    >
+                      {toggles.useCategorySearch
+                        ? `Slot: ${item.itemClass}`
+                        : `Base: ${item.baseType}`}
+                    </button>
+                  )}
+
+                  {item.rarity === "normal" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({
+                          ...p,
+                          rarityFilter: p.rarityFilter === "normal" ? null : "normal",
+                        }))
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-medium cursor-pointer ${
+                        toggles.rarityFilter === "normal"
+                          ? "border-amber-500/50 bg-amber-950/60 text-amber-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Rarity: Normal
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setToggles((p) => ({
+                        ...p,
+                        corruptedFilter: p.corruptedFilter === null ? item.flags.corrupted : null,
+                      }))
+                    }
+                    className={`rounded border px-1.5 py-0.5 cursor-pointer ${
+                      toggles.corruptedFilter !== null
+                        ? "border-stone-700 bg-stone-900 text-stone-200"
+                        : "border-stone-800 bg-stone-900 text-stone-500"
+                    }`}
+                  >
+                    Corrupted:{" "}
+                    {toggles.corruptedFilter !== null
+                      ? toggles.corruptedFilter
+                        ? "Yes"
+                        : "No"
+                      : "Any"}
+                  </button>
+
+                  {item.itemLevel !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setToggles((p) => ({ ...p, useMinIlvl: !p.useMinIlvl }))}
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.useMinIlvl
+                          ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      iLvl ≥ {toggles.minIlvlValue ?? item.itemLevel}
+                    </button>
+                  )}
+
+                  {(item.valuation?.smartFilters.minTotalDps ||
+                    item.valuation?.smartFilters.minPhysicalDps) && (
+                    <button
+                      type="button"
+                      onClick={() => setToggles((p) => ({ ...p, useMinDps: !p.useMinDps }))}
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.useMinDps
+                          ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      {item.valuation.smartFilters.minPhysicalDps
+                        ? `pDPS ≥ ${item.valuation.smartFilters.minPhysicalDps}`
+                        : `DPS ≥ ${item.valuation.smartFilters.minTotalDps}`}
+                    </button>
+                  )}
+
+                  {(item.valuation?.smartFilters.minArmour ||
+                    item.valuation?.smartFilters.minEvasion ||
+                    item.valuation?.smartFilters.minEnergyShield) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({ ...p, useMinDefence: !p.useMinDefence }))
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.useMinDefence
+                          ? toggles.useFinishedPolishStats
+                            ? "border-emerald-500/50 bg-emerald-950/50 text-emerald-200"
+                            : "border-amber-500/50 bg-amber-950/50 text-amber-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      {toggles.useFinishedPolishStats &&
+                      item.valuation?.craftPotential?.finishedProjection
+                        ? [
+                            item.valuation.craftPotential.finishedProjection.finishedEs &&
+                              `Finished ES ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEs * 0.88)}`,
+                            item.valuation.craftPotential.finishedProjection.finishedEv &&
+                              `Finished EV ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEv * 0.88)}`,
+                            item.valuation.craftPotential.finishedProjection.finishedAr &&
+                              `Finished AR ≥ ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedAr * 0.88)}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : [
+                            item.valuation.smartFilters.minArmour &&
+                              `Armour ≥ ${item.valuation.smartFilters.minArmour}`,
+                            item.valuation.smartFilters.minEvasion &&
+                              `Evasion ≥ ${item.valuation.smartFilters.minEvasion}`,
+                            item.valuation.smartFilters.minEnergyShield &&
+                              `ES ≥ ${item.valuation.smartFilters.minEnergyShield}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                    </button>
+                  )}
+
+                  {item.valuation?.smartFilters.minSpirit && (
+                    <button
+                      type="button"
+                      onClick={() => setToggles((p) => ({ ...p, useMinSpirit: !p.useMinSpirit }))}
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.useMinSpirit
+                          ? "border-amber-500/50 bg-amber-950/50 text-amber-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Spirit ≥ {item.valuation.smartFilters.minSpirit}
+                    </button>
+                  )}
+
+                  {item.valuation?.smartFilters.pseudoResistanceMin && (
+                    <button
+                      type="button"
+                      onClick={() => setToggles((p) => ({ ...p, usePseudoRes: !p.usePseudoRes }))}
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.usePseudoRes
+                          ? "border-emerald-500/50 bg-emerald-950/50 text-emerald-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Pseudo Res ≥ {item.valuation.smartFilters.pseudoResistanceMin}%
+                    </button>
+                  )}
+
+                  {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({
+                          ...p,
+                          usePseudoFlatAttackDmg: !p.usePseudoFlatAttackDmg,
+                        }))
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.usePseudoFlatAttackDmg
+                          ? "border-orange-500/50 bg-orange-950/50 text-orange-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Pseudo Flat Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
+                    </button>
+                  )}
+
+                  {item.valuation?.smartFilters.pseudoAttributesMin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({
+                          ...p,
+                          usePseudoAttr: !p.usePseudoAttr,
+                        }))
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.usePseudoAttr
+                          ? "border-sky-500/50 bg-sky-950/50 text-sky-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
+                    </button>
+                  )}
+
+                  {item.socketsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setToggles((p) => ({ ...p, useMinSockets: !p.useMinSockets }))
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono cursor-pointer ${
+                        toggles.useMinSockets
+                          ? "border-cyan-500/50 bg-cyan-950/50 text-cyan-200"
+                          : "border-stone-800 bg-stone-900 text-stone-500"
+                      }`}
+                    >
+                      Sockets ≥ {item.socketsCount}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex flex-1 rounded-lg border border-stone-800 bg-stone-950 p-0.5 text-[10px]">
+                    {(
+                      [
+                        { id: "securable", label: "Instant" },
+                        { id: "online", label: "Online" },
+                        { id: "any", label: "Any" },
+                      ] as Array<{ id: TradeStatusOption; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => pricing.setStatusOption(opt.id)}
+                        className={`flex-1 rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                          pricing.statusOption === opt.id
+                            ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                            : "text-stone-400 hover:text-stone-200 border border-transparent"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={pricing.handleSearchTrade}
+                    disabled={pricing.searching || rateLimitBlocked}
+                    className="inline-flex items-center justify-center gap-1 border border-stone-700 bg-stone-900 px-2.5 py-1.5 text-[11px] font-medium text-stone-200 hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-50 transition-colors cursor-pointer"
+                    title="Search with manual checkboxes"
+                  >
+                    <Search className="h-3 w-3" />
+                    <span>Custom</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {pricing.tradeResult ? (
               <TradeResults
@@ -769,6 +769,7 @@ export function OverlayPopup() {
                 onBroadenSearch={pricing.handleBroadenSearch}
                 broadening={pricing.broadening}
                 compact
+                hideEstimateBanner
               />
             ) : (
               pricing.searching &&

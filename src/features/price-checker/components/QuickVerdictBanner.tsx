@@ -133,11 +133,11 @@ export function QuickVerdictBanner({
 
     return (
       <div
-        className={`rounded-xl border border-emerald-500/50 bg-emerald-950/35 ${padCls} space-y-1`}
+        className={`border border-emerald-500/50 bg-emerald-950/35 ${padCls} space-y-1`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400" />
             <span
               className={`font-mono font-extrabold tracking-tight text-emerald-200 ${
                 compact ? "text-base" : "text-xl"
@@ -146,13 +146,14 @@ export function QuickVerdictBanner({
               QUICK SELL: {est.quickSellLabel}
             </span>
           </div>
-          <span className="font-mono text-[11px] font-semibold text-stone-200">
-            Fair Market: {est.recommendedLabel} · {est.confidence.toUpperCase()}
+          <span className="font-mono text-[11px] font-medium text-stone-300">
+            Fair: <strong className="text-stone-100">{est.recommendedLabel}</strong> ·{" "}
+            <span className="uppercase text-stone-400">{est.confidence}</span>
           </span>
         </div>
         {hasFinishReminder && (
-          <div className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-950/40 px-2 py-0.5 text-[10px] font-medium text-amber-200">
-            <Hammer className="h-2.5 w-2.5" />
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-medium text-amber-200/90">
+            <Hammer className="h-3 w-3 shrink-0 text-amber-400" />
             <span>Tip: Polish +20% Q + Runes before listing</span>
           </div>
         )}

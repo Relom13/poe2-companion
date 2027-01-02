@@ -1,23 +1,15 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { Search, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronUp, Search, SlidersHorizontal, Sparkles } from "lucide-react";
 import { api } from "../../core/bridge/tauriBridge";
 import { SAMPLE_ITEMS } from "../../data/sampleItems";
 import { ItemHeader } from "./components/ItemHeader";
 import { QuickVerdictBanner } from "./components/QuickVerdictBanner";
+import { ItemInsightsAccordion } from "./components/ItemInsightsAccordion";
 import { ModifierRow } from "./components/ModifierRow";
 import { SearchParamsCard } from "./components/SearchParamsCard";
 import { TradeResults } from "./components/TradeResults";
-import {
-  WaystoneSafetyCard,
-  type WaystoneSafetyReport,
-} from "./components/WaystoneSafetyCard";
-import {
-  BuildCompareCard,
-  type BuildUpgradeReport,
-} from "../build-guide/components/BuildCompareCard";
-import { BasePotentialCard } from "../crafting/components/BasePotentialCard";
-import { CorruptionPotentialCard } from "../crafting/components/CorruptionPotentialCard";
-import { CraftPotentialCard } from "../crafting/components/CraftPotentialCard";
+import type { WaystoneSafetyReport } from "./components/WaystoneSafetyCard";
+import type { BuildUpgradeReport } from "../build-guide/components/BuildCompareCard";
 import type { FilterPresetMode, SmartToggleState } from "./utils/valuationRequest";
 import type { SearchParamMode } from "./utils/searchParamsSummary";
 import type {
@@ -106,6 +98,46 @@ export function PriceCheckTab({
 }: Props) {
   const [waystoneReport, setWaystoneReport] = useState<WaystoneSafetyReport | null>(null);
   const [buildReport, setBuildReport] = useState<BuildUpgradeReport | null>(null);
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
+
+  const presetLabel =
+    presetMode === "smart"
+      ? "Smart Auto"
+      : presetMode === "strict"
+      ? "Strict"
+      : "Base Only";
+
+  const statusLabel =
+    statusOption === "securable"
+      ? "Instant"
+      : statusOption === "online"
+      ? "Online"
+      : "Any";
+
+  const activeAdvancedCount = item
+    ? [
+        item.rarity !== "unique" &&
+          Boolean(item.valuation?.smartFilters.categoryFilter) &&
+          toggles.useCategorySearch,
+        item.rarity === "normal" && toggles.rarityFilter === "normal",
+        toggles.corruptedFilter !== null,
+        item.itemLevel !== null && toggles.useMinIlvl,
+        item.socketsCount > 0 && toggles.useMinSockets,
+        item.quality !== null && item.quality > 20 && toggles.useMinQuality,
+        item.weapon.totalDps !== null && toggles.useMinDps,
+        Boolean(item.valuation?.smartFilters.projected20qDps) && toggles.use20qDps,
+        Boolean(
+          item.valuation?.smartFilters.minArmour ||
+            item.valuation?.smartFilters.minEvasion ||
+            item.valuation?.smartFilters.minEnergyShield
+        ) && toggles.useMinDefence,
+        Boolean(item.valuation?.smartFilters.minSpirit) && toggles.useMinSpirit,
+        Boolean(item.valuation?.smartFilters.pseudoResistanceMin) && toggles.usePseudoRes,
+        Boolean(item.valuation?.smartFilters.pseudoFlatAttackDamageMin) &&
+          toggles.usePseudoFlatAttackDmg,
+        Boolean(item.valuation?.smartFilters.pseudoAttributesMin) && toggles.usePseudoAttr,
+      ].filter(Boolean).length
+    : 0;
 
   useEffect(() => {
     if (!item) {
@@ -201,65 +233,26 @@ export function PriceCheckTab({
               onComparePolishRoi={onComparePolishRoi}
             />
 
-            {waystoneReport && <WaystoneSafetyCard report={waystoneReport} />}
-
-            {buildReport && <BuildCompareCard report={buildReport} />}
-
-            {item.valuation?.basePotential && (
-              <BasePotentialCard report={item.valuation.basePotential} />
-            )}
-
-            {item.valuation?.corruptionPotential && (
-              <CorruptionPotentialCard
-                report={item.valuation.corruptionPotential}
-                inspection={jackpotInspection}
-                inspecting={inspectingJackpots}
-                onInspectJackpots={onInspectCorruptedJackpots}
-                onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
-                disabled={rateLimit?.status === "circuit_open"}
-              />
-            )}
-
-            {item.valuation?.craftPotential?.hasHiddenPotential && (
-              <CraftPotentialCard
-                report={item.valuation.craftPotential}
-                polishRoi={polishRoi}
-                checkingPolishRoi={checkingPolishRoi}
-                onComparePolishRoi={onComparePolishRoi}
-                onApplyPreset={onApplyCraftPreset}
-                disabled={rateLimit?.status === "circuit_open"}
-              />
-            )}
+            <ItemInsightsAccordion
+              item={item}
+              waystoneReport={waystoneReport}
+              buildReport={buildReport}
+              jackpotInspection={jackpotInspection}
+              inspectingJackpots={inspectingJackpots}
+              polishRoi={polishRoi}
+              checkingPolishRoi={checkingPolishRoi}
+              rateLimitDisabled={rateLimit?.status === "circuit_open"}
+              onInspectJackpots={onInspectCorruptedJackpots}
+              onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
+              onApplyCraftPreset={onApplyCraftPreset}
+              onComparePolishRoi={onComparePolishRoi}
+            />
 
             <section className="rounded-xl border border-stone-800 bg-stone-900/40 p-3.5">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                    Filters ({selectedFilterCount}/{item.modifiers.length})
-                  </h3>
-                  <div className="inline-flex rounded-md border border-stone-700 bg-stone-950 p-0.5 text-[10px]">
-                    {(
-                      [
-                        { id: "smart", label: "Smart Auto" },
-                        { id: "strict", label: "Strict" },
-                        { id: "base", label: "Base Only" },
-                      ] as Array<{ id: FilterPresetMode; label: string }>
-                    ).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => onApplyPreset(p.id)}
-                        className={`rounded px-2 py-0.5 font-medium cursor-pointer transition-colors ${
-                          presetMode === p.id
-                            ? "bg-amber-500/20 text-amber-200"
-                            : "text-stone-400 hover:text-stone-200"
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+                  Modifiers ({selectedFilterCount}/{item.modifiers.length})
+                </h3>
                 {metadata?.statsCount ? (
                   <div className="flex items-center gap-2 text-[11px]">
                     <button
@@ -314,276 +307,327 @@ export function PriceCheckTab({
                 </div>
               )}
 
-              {/* Smart Equipment / Base / Pseudo toggles */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-stone-800/80 pt-3 text-[11px] text-stone-300">
-                {item.rarity !== "unique" && item.valuation?.smartFilters.categoryFilter && (
-                  <label
-                    className="inline-flex items-center gap-1.5 cursor-pointer"
-                    title="When checked, searches all items in this slot category (how buyers shop for Rares) instead of locking only this exact base subtype."
-                  >
-                    <input
-                      type="checkbox"
-                      checked={toggles.useCategorySearch}
-                      onChange={(e) =>
-                        setToggles((prev) => ({
-                          ...prev,
-                          useCategorySearch: e.target.checked,
-                        }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    <span className="font-medium text-amber-200">
-                      {toggles.useCategorySearch
-                        ? `Slot Category (${item.itemClass})`
-                        : `Exact Base (${item.baseType})`}
-                    </span>
-                  </label>
-                )}
+              {/* Collapsible Advanced Filters (Presets, Status, Equipment/Pseudo Toggles) */}
+              <div className="mt-3 border-t border-stone-800/80 pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedFiltersOpen((v) => !v)}
+                  aria-expanded={advancedFiltersOpen}
+                  className="flex w-full items-center justify-between gap-2 text-left text-[11px] text-stone-300 hover:text-stone-100 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <SlidersHorizontal className="h-3 w-3 text-stone-400" />
+                    <span>Advanced Filters</span>
+                    {advancedFiltersOpen ? (
+                      <ChevronUp className="h-3 w-3 text-stone-400" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3 text-stone-400" />
+                    )}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-stone-500">
+                    {presetLabel} · {statusLabel} · {activeAdvancedCount} active
+                  </span>
+                </button>
 
-                {item.rarity === "normal" && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toggles.rarityFilter === "normal"}
-                      onChange={(e) =>
-                        setToggles((prev) => ({
-                          ...prev,
-                          rarityFilter: e.target.checked ? "normal" : null,
-                        }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    <span className="font-medium text-amber-200">Rarity: Normal</span>
-                  </label>
-                )}
+                {advancedFiltersOpen && (
+                  <div className="mt-3 space-y-3 border-t border-stone-800/60 pt-3">
+                    {/* Preset & Listing Status switchers */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex rounded-md border border-stone-700 bg-stone-950 p-0.5 text-[10px]">
+                        {(
+                          [
+                            { id: "smart", label: "Smart Auto" },
+                            { id: "strict", label: "Strict" },
+                            { id: "base", label: "Base Only" },
+                          ] as Array<{ id: FilterPresetMode; label: string }>
+                        ).map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => onApplyPreset(p.id)}
+                            className={`rounded px-2 py-0.5 font-medium cursor-pointer transition-colors ${
+                              presetMode === p.id
+                                ? "bg-amber-500/20 text-amber-200"
+                                : "text-stone-400 hover:text-stone-200"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
 
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={toggles.corruptedFilter !== null}
-                    onChange={(e) =>
-                      setToggles((prev) => ({
-                        ...prev,
-                        corruptedFilter: e.target.checked ? item.flags.corrupted : null,
-                      }))
-                    }
-                    className="accent-amber-500"
-                  />
-                  <span>Corrupted: {item.flags.corrupted ? "Yes" : "No"}</span>
-                </label>
+                      <div className="inline-flex rounded-lg border border-stone-700 bg-stone-950 p-0.5 text-[10px]">
+                        {(
+                          [
+                            { id: "securable", label: "Instant Buyout" },
+                            { id: "online", label: "Online" },
+                            { id: "any", label: "Any" },
+                          ] as Array<{ id: TradeStatusOption; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setStatusOption(opt.id)}
+                            className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                              statusOption === opt.id
+                                ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                                : "text-stone-400 hover:text-stone-200 border border-transparent"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                {item.itemLevel !== null && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toggles.useMinIlvl}
-                      onChange={(e) =>
-                        setToggles((prev) => ({ ...prev, useMinIlvl: e.target.checked }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    Min iLvl {toggles.minIlvlValue ?? item.itemLevel}
-                  </label>
-                )}
+                    {/* Smart Equipment / Base / Pseudo toggles */}
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[11px] text-stone-300">
+                      {item.rarity !== "unique" && item.valuation?.smartFilters.categoryFilter && (
+                        <label
+                          className="inline-flex items-center gap-1.5 cursor-pointer"
+                          title="When checked, searches all items in this slot category (how buyers shop for Rares) instead of locking only this exact base subtype."
+                        >
+                          <input
+                            type="checkbox"
+                            checked={toggles.useCategorySearch}
+                            onChange={(e) =>
+                              setToggles((prev) => ({
+                                ...prev,
+                                useCategorySearch: e.target.checked,
+                              }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          <span className="font-medium text-amber-200">
+                            {toggles.useCategorySearch
+                              ? `Slot Category (${item.itemClass})`
+                              : `Exact Base (${item.baseType})`}
+                          </span>
+                        </label>
+                      )}
 
-                {item.socketsCount > 0 && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toggles.useMinSockets}
-                      onChange={(e) =>
-                        setToggles((prev) => ({ ...prev, useMinSockets: e.target.checked }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    Min {item.socketsCount} Sockets
-                  </label>
-                )}
+                      {item.rarity === "normal" && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.rarityFilter === "normal"}
+                            onChange={(e) =>
+                              setToggles((prev) => ({
+                                ...prev,
+                                rarityFilter: e.target.checked ? "normal" : null,
+                              }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          <span className="font-medium text-amber-200">Rarity: Normal</span>
+                        </label>
+                      )}
 
-                {item.quality !== null && item.quality > 20 && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toggles.useMinQuality}
-                      onChange={(e) =>
-                        setToggles((prev) => ({ ...prev, useMinQuality: e.target.checked }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    Min Q+{item.quality}%
-                  </label>
-                )}
-
-                {item.weapon.totalDps !== null && (
-                  <>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={toggles.useMinDps}
-                        onChange={(e) =>
-                          setToggles((prev) => ({ ...prev, useMinDps: e.target.checked }))
-                        }
-                        className="accent-amber-500"
-                      />
-                      {item.valuation?.smartFilters.minPhysicalDps && !toggles.use20qDps
-                        ? `Min pDPS ${item.valuation.smartFilters.minPhysicalDps}`
-                        : `Min DPS ${
-                            toggles.use20qDps &&
-                            item.valuation?.smartFilters.projected20qDps
-                              ? Math.floor(
-                                  item.valuation.smartFilters.projected20qDps * 0.9
-                                )
-                              : item.valuation?.smartFilters.minTotalDps ??
-                                Math.floor(item.weapon.totalDps * 0.9)
-                          }`}
-                    </label>
-                    {item.valuation?.smartFilters.projected20qDps && (
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-sky-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={toggles.use20qDps}
+                          checked={toggles.corruptedFilter !== null}
                           onChange={(e) =>
                             setToggles((prev) => ({
                               ...prev,
-                              useMinDps: true,
-                              use20qDps: e.target.checked,
+                              corruptedFilter: e.target.checked ? item.flags.corrupted : null,
                             }))
                           }
-                          className="accent-sky-400"
+                          className="accent-amber-500"
                         />
-                        Normalize +20% Q ({item.valuation.smartFilters.projected20qDps})
+                        <span>Corrupted: {item.flags.corrupted ? "Yes" : "No"}</span>
                       </label>
-                    )}
-                  </>
-                )}
 
-                {(item.valuation?.smartFilters.minArmour ||
-                  item.valuation?.smartFilters.minEvasion ||
-                  item.valuation?.smartFilters.minEnergyShield) && (
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={toggles.useMinDefence}
-                        onChange={(e) =>
-                          setToggles((prev) => ({ ...prev, useMinDefence: e.target.checked }))
-                        }
-                        className="accent-amber-500"
-                      />
-                      {toggles.useFinishedPolishStats &&
-                      item.valuation?.craftPotential?.finishedProjection
-                        ? `Finished Defence (${[
-                            item.valuation.craftPotential.finishedProjection.finishedAr &&
-                              `AR ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedAr * 0.88)}`,
-                            item.valuation.craftPotential.finishedProjection.finishedEv &&
-                              `EV ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEv * 0.88)}`,
-                            item.valuation.craftPotential.finishedProjection.finishedEs &&
-                              `ES ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEs * 0.88)}`,
-                          ]
-                            .filter(Boolean)
-                            .join(" / ")})`
-                        : `Min Defence (${[
-                            item.valuation.smartFilters.minArmour &&
-                              `AR ${item.valuation.smartFilters.minArmour}`,
-                            item.valuation.smartFilters.minEvasion &&
-                              `EV ${item.valuation.smartFilters.minEvasion}`,
-                            item.valuation.smartFilters.minEnergyShield &&
-                              `ES ${item.valuation.smartFilters.minEnergyShield}`,
-                          ]
-                            .filter(Boolean)
-                            .join(" / ")})`}
-                    </label>
-                )}
+                      {item.itemLevel !== null && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.useMinIlvl}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, useMinIlvl: e.target.checked }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          Min iLvl {toggles.minIlvlValue ?? item.itemLevel}
+                        </label>
+                      )}
 
-                {item.valuation?.smartFilters.minSpirit && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toggles.useMinSpirit}
-                      onChange={(e) =>
-                        setToggles((prev) => ({ ...prev, useMinSpirit: e.target.checked }))
-                      }
-                      className="accent-amber-500"
-                    />
-                    Min Spirit {item.valuation.smartFilters.minSpirit}
-                  </label>
-                )}
+                      {item.socketsCount > 0 && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.useMinSockets}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, useMinSockets: e.target.checked }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          Min {item.socketsCount} Sockets
+                        </label>
+                      )}
 
-                {item.valuation?.smartFilters.pseudoResistanceMin && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-emerald-300">
-                    <input
-                      type="checkbox"
-                      checked={toggles.usePseudoRes}
-                      onChange={(e) =>
-                        setToggles((prev) => ({ ...prev, usePseudoRes: e.target.checked }))
-                      }
-                      className="accent-emerald-400"
-                    />
-                    Pseudo Ele Res ≥ {item.valuation.smartFilters.pseudoResistanceMin}%
-                  </label>
-                )}
+                      {item.quality !== null && item.quality > 20 && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.useMinQuality}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, useMinQuality: e.target.checked }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          Min Q+{item.quality}%
+                        </label>
+                      )}
 
-                {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-orange-300">
-                    <input
-                      type="checkbox"
-                      checked={toggles.usePseudoFlatAttackDmg}
-                      onChange={(e) =>
-                        setToggles((prev) => ({
-                          ...prev,
-                          usePseudoFlatAttackDmg: e.target.checked,
-                        }))
-                      }
-                      className="accent-orange-400"
-                    />
-                    Pseudo Flat Atk Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
-                  </label>
-                )}
+                      {item.weapon.totalDps !== null && (
+                        <>
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={toggles.useMinDps}
+                              onChange={(e) =>
+                                setToggles((prev) => ({ ...prev, useMinDps: e.target.checked }))
+                              }
+                              className="accent-amber-500"
+                            />
+                            {item.valuation?.smartFilters.minPhysicalDps && !toggles.use20qDps
+                              ? `Min pDPS ${item.valuation.smartFilters.minPhysicalDps}`
+                              : `Min DPS ${
+                                  toggles.use20qDps &&
+                                  item.valuation?.smartFilters.projected20qDps
+                                    ? Math.floor(
+                                        item.valuation.smartFilters.projected20qDps * 0.9
+                                      )
+                                    : item.valuation?.smartFilters.minTotalDps ??
+                                      Math.floor(item.weapon.totalDps * 0.9)
+                                }`}
+                          </label>
+                          {item.valuation?.smartFilters.projected20qDps && (
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer text-sky-300">
+                              <input
+                                type="checkbox"
+                                checked={toggles.use20qDps}
+                                onChange={(e) =>
+                                  setToggles((prev) => ({
+                                    ...prev,
+                                    useMinDps: true,
+                                    use20qDps: e.target.checked,
+                                  }))
+                                }
+                                className="accent-sky-400"
+                              />
+                              Normalize +20% Q ({item.valuation.smartFilters.projected20qDps})
+                            </label>
+                          )}
+                        </>
+                      )}
 
-                {item.valuation?.smartFilters.pseudoAttributesMin && (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-sky-300">
-                    <input
-                      type="checkbox"
-                      checked={toggles.usePseudoAttr}
-                      onChange={(e) =>
-                        setToggles((prev) => ({
-                          ...prev,
-                          usePseudoAttr: e.target.checked,
-                        }))
-                      }
-                      className="accent-sky-400"
-                    />
-                    Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
-                  </label>
+                      {(item.valuation?.smartFilters.minArmour ||
+                        item.valuation?.smartFilters.minEvasion ||
+                        item.valuation?.smartFilters.minEnergyShield) && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.useMinDefence}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, useMinDefence: e.target.checked }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          {toggles.useFinishedPolishStats &&
+                          item.valuation?.craftPotential?.finishedProjection
+                            ? `Finished Defence (${[
+                                item.valuation.craftPotential.finishedProjection.finishedAr &&
+                                  `AR ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedAr * 0.88)}`,
+                                item.valuation.craftPotential.finishedProjection.finishedEv &&
+                                  `EV ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEv * 0.88)}`,
+                                item.valuation.craftPotential.finishedProjection.finishedEs &&
+                                  `ES ${Math.floor(item.valuation.craftPotential.finishedProjection.finishedEs * 0.88)}`,
+                              ]
+                                .filter(Boolean)
+                                .join(" / ")})`
+                            : `Min Defence (${[
+                                item.valuation.smartFilters.minArmour &&
+                                  `AR ${item.valuation.smartFilters.minArmour}`,
+                                item.valuation.smartFilters.minEvasion &&
+                                  `EV ${item.valuation.smartFilters.minEvasion}`,
+                                item.valuation.smartFilters.minEnergyShield &&
+                                  `ES ${item.valuation.smartFilters.minEnergyShield}`,
+                              ]
+                                .filter(Boolean)
+                                .join(" / ")})`}
+                        </label>
+                      )}
+
+                      {item.valuation?.smartFilters.minSpirit && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={toggles.useMinSpirit}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, useMinSpirit: e.target.checked }))
+                            }
+                            className="accent-amber-500"
+                          />
+                          Min Spirit {item.valuation.smartFilters.minSpirit}
+                        </label>
+                      )}
+
+                      {item.valuation?.smartFilters.pseudoResistanceMin && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-emerald-300">
+                          <input
+                            type="checkbox"
+                            checked={toggles.usePseudoRes}
+                            onChange={(e) =>
+                              setToggles((prev) => ({ ...prev, usePseudoRes: e.target.checked }))
+                            }
+                            className="accent-emerald-400"
+                          />
+                          Pseudo Ele Res ≥ {item.valuation.smartFilters.pseudoResistanceMin}%
+                        </label>
+                      )}
+
+                      {item.valuation?.smartFilters.pseudoFlatAttackDamageMin && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-orange-300">
+                          <input
+                            type="checkbox"
+                            checked={toggles.usePseudoFlatAttackDmg}
+                            onChange={(e) =>
+                              setToggles((prev) => ({
+                                ...prev,
+                                usePseudoFlatAttackDmg: e.target.checked,
+                              }))
+                            }
+                            className="accent-orange-400"
+                          />
+                          Pseudo Flat Atk Dmg ≥ {item.valuation.smartFilters.pseudoFlatAttackDamageMin}
+                        </label>
+                      )}
+
+                      {item.valuation?.smartFilters.pseudoAttributesMin && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-sky-300">
+                          <input
+                            type="checkbox"
+                            checked={toggles.usePseudoAttr}
+                            onChange={(e) =>
+                              setToggles((prev) => ({
+                                ...prev,
+                                usePseudoAttr: e.target.checked,
+                              }))
+                            }
+                            className="accent-sky-400"
+                          />
+                          Pseudo Attr ≥ {item.valuation.smartFilters.pseudoAttributesMin}
+                        </label>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
               {/* Search controls */}
-              <div className="mt-3 flex flex-col gap-3 border-t border-stone-800 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex rounded-lg border border-stone-700 bg-stone-950 p-0.5 text-[11px]">
-                    {(
-                      [
-                        { id: "securable", label: "Instant Buyout" },
-                        { id: "online", label: "Online" },
-                        { id: "any", label: "Any" },
-                      ] as Array<{ id: TradeStatusOption; label: string }>
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setStatusOption(opt.id)}
-                        className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
-                          statusOption === opt.id
-                            ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
-                            : "text-stone-400 hover:text-stone-200 border border-transparent"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
+              <div className="mt-3 flex flex-col gap-2.5 border-t border-stone-800 pt-3">
                 {selectedFilterCount +
                   (toggles.usePseudoRes &&
                   item.valuation?.smartFilters.pseudoResistanceStatId
@@ -635,7 +679,7 @@ export function PriceCheckTab({
                       rateLimit?.status === "circuit_open" ||
                       Boolean(rateLimit && rateLimit.waitSeconds > 0)
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-2.5 text-xs font-medium text-stone-200 hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-3 py-2.5 text-xs font-medium text-stone-300 hover:border-stone-700 hover:text-stone-100 disabled:opacity-50 transition-colors cursor-pointer"
                     title="Search using only the checkboxes and toggles you selected manually"
                   >
                     <Search className="h-3.5 w-3.5" />
@@ -660,6 +704,7 @@ export function PriceCheckTab({
                 onOpenExternal={(url) => api.openOfficialTradeUrl(url)}
                 onBroadenSearch={onBroadenSearch}
                 broadening={broadening}
+                hideEstimateBanner
               />
             ) : searching && lastSearchRequest ? (
               <div className="space-y-3">

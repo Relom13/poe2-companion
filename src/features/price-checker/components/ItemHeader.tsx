@@ -1,53 +1,48 @@
 import type { ItemRarity, ParsedItem } from "../../../core/types";
 
-const RARITY_STYLES: Record<ItemRarity, { border: string; bg: string; text: string; badge: string }> = {
+const RARITY_STYLES: Record<
+  ItemRarity,
+  { border: string; bg: string; text: string }
+> = {
   normal: {
-    border: "border-stone-600/60",
-    bg: "from-stone-800/70 to-stone-900/90",
+    border: "border-stone-700/70",
+    bg: "from-stone-900/75 to-stone-950/90",
     text: "text-stone-200",
-    badge: "bg-stone-700/70 text-stone-200",
   },
   magic: {
-    border: "border-sky-500/50",
-    bg: "from-sky-950/60 to-stone-900/90",
+    border: "border-sky-500/45",
+    bg: "from-sky-950/45 to-stone-950/90",
     text: "text-sky-300",
-    badge: "bg-sky-900/70 text-sky-200",
   },
   rare: {
-    border: "border-amber-400/50",
-    bg: "from-amber-950/50 to-stone-900/95",
+    border: "border-amber-400/45",
+    bg: "from-amber-950/40 to-stone-950/95",
     text: "text-amber-300",
-    badge: "bg-amber-900/60 text-amber-200",
   },
   unique: {
-    border: "border-orange-500/60",
-    bg: "from-orange-950/60 to-stone-900/95",
+    border: "border-orange-500/55",
+    bg: "from-orange-950/50 to-stone-950/95",
     text: "text-orange-400",
-    badge: "bg-orange-900/60 text-orange-200",
   },
   currency: {
-    border: "border-yellow-600/50",
-    bg: "from-yellow-950/40 to-stone-900/90",
+    border: "border-yellow-600/45",
+    bg: "from-yellow-950/35 to-stone-950/90",
     text: "text-yellow-300",
-    badge: "bg-yellow-900/60 text-yellow-200",
   },
   gem: {
-    border: "border-teal-500/50",
-    bg: "from-teal-950/50 to-stone-900/90",
+    border: "border-teal-500/45",
+    bg: "from-teal-950/40 to-stone-950/90",
     text: "text-teal-300",
-    badge: "bg-teal-900/60 text-teal-200",
   },
   quest: {
-    border: "border-lime-500/50",
-    bg: "from-lime-950/40 to-stone-900/90",
+    border: "border-lime-500/45",
+    bg: "from-lime-950/35 to-stone-950/90",
     text: "text-lime-300",
-    badge: "bg-lime-900/60 text-lime-200",
   },
   unknown: {
-    border: "border-stone-600/50",
-    bg: "from-stone-800/50 to-stone-900/90",
+    border: "border-stone-700/60",
+    bg: "from-stone-900/50 to-stone-950/90",
     text: "text-stone-300",
-    badge: "bg-stone-700/60 text-stone-300",
   },
 };
 
@@ -59,162 +54,247 @@ interface Props {
 
 export function ItemHeader({ item, icon, compact = false }: Props) {
   const s = RARITY_STYLES[item.rarity] ?? RARITY_STYLES.unknown;
-  const hasDps = item.weapon.totalDps !== null;
-  const hasDef =
-    item.defences.armour !== null ||
-    item.defences.evasion !== null ||
-    item.defences.energyShield !== null ||
-    item.defences.spirit !== null;
 
+  const keyStats: Array<{ label: string; value: string; accent?: "amber" | "sky" }> = [];
+  if (item.weapon.totalDps !== null) {
+    keyStats.push({
+      label: "DPS",
+      value: item.weapon.totalDps.toFixed(1),
+      accent: "amber",
+    });
+  }
+  if (!compact && item.weapon.physicalDps !== null) {
+    keyStats.push({ label: "pDPS", value: item.weapon.physicalDps.toFixed(1) });
+  }
+  if (!compact && item.weapon.elementalDps !== null) {
+    keyStats.push({
+      label: "eDPS",
+      value: item.weapon.elementalDps.toFixed(1),
+      accent: "sky",
+    });
+  }
+  if (item.weapon.criticalHitChance !== null) {
+    keyStats.push({
+      label: "Crit",
+      value: `${item.weapon.criticalHitChance.toFixed(compact ? 1 : 2)}%`,
+    });
+  }
+  if (item.defences.armour !== null) {
+    keyStats.push({ label: compact ? "AR" : "Armour", value: String(item.defences.armour) });
+  }
+  if (item.defences.evasion !== null) {
+    keyStats.push({ label: compact ? "EV" : "Evasion", value: String(item.defences.evasion) });
+  }
+  if (item.defences.energyShield !== null) {
+    keyStats.push({
+      label: "ES",
+      value: String(item.defences.energyShield),
+      accent: "sky",
+    });
+  }
+  if (item.defences.spirit !== null) {
+    keyStats.push({
+      label: "Spirit",
+      value: String(item.defences.spirit),
+      accent: "amber",
+    });
+  }
+
+  const metaParts: string[] = [];
+  if (item.itemLevel !== null) metaParts.push(`iLvl ${item.itemLevel}`);
+  if (item.quality !== null && item.quality > 0) metaParts.push(`Q+${item.quality}%`);
+  if (item.socketsCount > 0) metaParts.push(`${item.socketsCount}S`);
+  if (item.waystoneTier !== null) metaParts.push(`T${item.waystoneTier}`);
+
+  const hasSlots =
+    item.openPrefixes !== null &&
+    item.maxPrefixes !== null &&
+    item.openSuffixes !== null &&
+    item.maxSuffixes !== null;
+
+  const hasOpenSlots =
+    (item.openPrefixes !== null && item.openPrefixes > 0) ||
+    (item.openSuffixes !== null && item.openSuffixes > 0);
+
+  // Ultra-sleek 2-line layout for In-Game Overlay
+  if (compact) {
+    return (
+      <div
+        className={`border ${s.border} bg-gradient-to-b ${s.bg} px-2.5 py-2 space-y-1`}
+      >
+        {/* Line 1: Name + Critical Flags + Muted Metadata */}
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className={`truncate text-sm font-bold leading-tight ${s.text}`}>
+              {item.name}
+            </h2>
+            {item.flags.corrupted && (
+              <span className="shrink-0 border border-rose-500/45 bg-rose-950/75 px-1 py-px text-[9px] font-bold uppercase text-rose-300">
+                Corrupted
+              </span>
+            )}
+            {item.flags.fractured && (
+              <span className="shrink-0 border border-amber-400/45 bg-amber-950/75 px-1 py-px text-[9px] font-bold uppercase text-amber-200">
+                Fractured
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-stone-400">
+            {metaParts.length > 0 && <span>{metaParts.join(" · ")}</span>}
+            {hasSlots && (
+              <span
+                title={
+                  item.hasAdvancedModInfo
+                    ? "Exact Prefix/Suffix slots (Ctrl+Alt+C)"
+                    : "Estimated Prefix/Suffix slots from Ctrl+C"
+                }
+                className={hasOpenSlots ? "text-emerald-300/90" : "text-stone-500"}
+              >
+                {metaParts.length > 0 ? "· " : ""}
+                P{item.prefixCount}/{item.maxPrefixes} S{item.suffixCount}/{item.maxSuffixes}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Line 2: Base/Class + Inline Key Stats */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]">
+          <span className="truncate text-stone-400">
+            {item.baseType !== item.name ? `${item.baseType} · ` : ""}
+            {item.itemClass}
+          </span>
+
+          {keyStats.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-2 font-mono text-[10px]">
+              {keyStats.map((st) => (
+                <span key={st.label} className="inline-flex items-baseline gap-1">
+                  <span className="text-stone-500 font-sans">{st.label}</span>
+                  <span
+                    className={
+                      st.accent === "amber"
+                        ? "font-semibold text-amber-300"
+                        : st.accent === "sky"
+                        ? "font-semibold text-sky-300"
+                        : "text-stone-200"
+                    }
+                  >
+                    {st.value}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Full desktop layout (clean hierarchy, neutral metadata, zero badge bloat)
   return (
-    <div className={`rounded-xl border ${s.border} bg-gradient-to-b ${s.bg} ${compact ? "p-3" : "p-4"}`}>
+    <div className={`border ${s.border} bg-gradient-to-b ${s.bg} p-3.5`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           {icon && (
-            <div
-              className={`relative flex shrink-0 items-center justify-center rounded-xl border border-stone-700/80 bg-gradient-to-b from-stone-900 to-black p-1.5 ${
-                compact ? "h-16 w-16" : "h-20 w-20"
-              }`}
-            >
+            <div className="relative flex h-16 w-16 shrink-0 items-center justify-center border border-stone-700/80 bg-gradient-to-b from-stone-900 to-black p-1.5">
               <img
                 src={icon}
                 alt={item.baseType}
                 referrerPolicy="no-referrer"
-                className="max-h-full max-w-full object-contain drop-shadow-[0_0_8px_rgba(0,0,0,0.9)]"
+                className="max-h-full max-w-full object-contain"
               />
               {item.socketsCount > 0 && (
-                <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-1 p-1 pointer-events-none">
+                <div className="pointer-events-none absolute inset-0 flex flex-wrap items-center justify-center gap-1 p-1">
                   {Array.from({ length: item.socketsCount }, (_, idx) => (
                     <span
                       key={idx}
                       title="Rune Socket"
-                      className="h-5 w-5 rounded-full border-2 border-stone-400/85 bg-black/70 shadow-[0_0_5px_rgba(0,0,0,0.95)]"
+                      className="h-4 w-4 rounded-full border-2 border-stone-400/85 bg-black/70"
                     />
                   ))}
                 </div>
               )}
             </div>
           )}
+
           <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${s.badge}`}>
-              {item.rarity}
-            </span>
-            <span className="text-[11px] font-medium text-stone-400">{item.itemClass}</span>
-            {item.flags.corrupted && (
-              <span className="rounded bg-rose-950/80 border border-rose-500/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-rose-300">
-                Corrupted
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className={`font-semibold uppercase tracking-wider text-[10px] ${s.text}`}>
+                {item.rarity}
               </span>
-            )}
-            {item.flags.fractured && (
-              <span className="rounded bg-amber-950/80 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-200">
-                Fractured
-              </span>
-            )}
-            {item.hasAdvancedModInfo ? (
-              <span className="rounded bg-indigo-950/70 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
-                Ctrl+Alt+C
-              </span>
-            ) : (
-              (item.openPrefixes !== null || item.openSuffixes !== null) && (
-                <span
-                  title="Prefix/Suffix slots and Tiers estimated offline from plain Ctrl+C. Press Ctrl+Alt+C in PoE 2 for exact in-game tiers."
-                  className="rounded bg-sky-950/70 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-medium text-sky-300"
-                >
-                  Ctrl+C (Est. Tiers)
+              <span className="text-stone-600">·</span>
+              <span className="text-stone-400">{item.itemClass}</span>
+              {item.flags.corrupted && (
+                <span className="border border-rose-500/45 bg-rose-950/75 px-1.5 py-px text-[10px] font-semibold uppercase text-rose-300">
+                  Corrupted
                 </span>
-              )
+              )}
+              {item.flags.fractured && (
+                <span className="border border-amber-400/45 bg-amber-950/75 px-1.5 py-px text-[10px] font-semibold uppercase text-amber-200">
+                  Fractured
+                </span>
+              )}
+            </div>
+
+            <h2 className={`mt-0.5 truncate text-lg font-bold leading-snug ${s.text}`}>
+              {item.name}
+            </h2>
+            {item.baseType !== item.name && (
+              <p className="text-xs text-stone-300/85">{item.baseType}</p>
             )}
-          </div>
-          <h2 className={`mt-1 truncate font-bold ${s.text} ${compact ? "text-base" : "text-xl"}`}>
-            {item.name}
-          </h2>
-          {item.baseType !== item.name && (
-            <p className="text-xs font-medium text-stone-300/90">{item.baseType}</p>
-          )}
           </div>
         </div>
 
-        <div className="flex flex-col items-end gap-1 text-right text-xs text-stone-400 shrink-0">
-          {item.itemLevel !== null && (
-            <span className="rounded bg-stone-900/80 px-2 py-0.5 font-mono text-stone-200">
-              iLvl {item.itemLevel}
+        {/* Muted neutral secondary metadata */}
+        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right font-mono text-[11px] text-stone-400">
+          {metaParts.length > 0 && (
+            <span className="text-stone-300">{metaParts.join(" · ")}</span>
+          )}
+          {hasSlots && (
+            <span
+              title={
+                item.hasAdvancedModInfo
+                  ? "Exact Prefix/Suffix slots from Ctrl+Alt+C"
+                  : "Prefix/Suffix slots estimated offline from Ctrl+C. Press Ctrl+Alt+C in PoE 2 for exact tiers."
+              }
+              className="text-[10px] text-stone-400"
+            >
+              P {item.prefixCount}/{item.maxPrefixes}
+              {item.openPrefixes! > 0 && (
+                <span className="text-emerald-300"> ({item.openPrefixes} open)</span>
+              )}
+              {" · "}S {item.suffixCount}/{item.maxSuffixes}
+              {item.openSuffixes! > 0 && (
+                <span className="text-emerald-300"> ({item.openSuffixes} open)</span>
+              )}
+              {!item.hasAdvancedModInfo && (
+                <span className="ml-1 text-stone-500">(est.)</span>
+              )}
             </span>
           )}
-          <div className="flex gap-1.5">
-            {item.quality !== null && <span>Q +{item.quality}%</span>}
-            {item.socketsCount > 0 && <span>{item.socketsCount}S</span>}
-            {item.waystoneTier !== null && <span className="text-amber-300">T{item.waystoneTier}</span>}
-          </div>
         </div>
       </div>
 
-      {(hasDps || hasDef || item.openPrefixes !== null || item.openSuffixes !== null) && (
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-2.5 text-xs">
-          {item.weapon.totalDps !== null && (
-            <StatPill label="Total DPS" value={item.weapon.totalDps.toFixed(1)} accent="amber" />
-          )}
-          {item.weapon.physicalDps !== null && (
-            <StatPill label="pDPS" value={item.weapon.physicalDps.toFixed(1)} />
-          )}
-          {item.weapon.elementalDps !== null && (
-            <StatPill label="eDPS" value={item.weapon.elementalDps.toFixed(1)} accent="sky" />
-          )}
-          {item.weapon.criticalHitChance !== null && (
-            <StatPill label="Crit" value={`${item.weapon.criticalHitChance.toFixed(2)}%`} />
-          )}
-          {item.defences.armour !== null && (
-            <StatPill label="Armour" value={String(item.defences.armour)} />
-          )}
-          {item.defences.evasion !== null && (
-            <StatPill label="Evasion" value={String(item.defences.evasion)} />
-          )}
-          {item.defences.energyShield !== null && (
-            <StatPill label="ES" value={String(item.defences.energyShield)} accent="sky" />
-          )}
-          {item.defences.spirit !== null && (
-            <StatPill label="Spirit" value={String(item.defences.spirit)} accent="amber" />
-          )}
-
-          {item.openPrefixes !== null && item.maxPrefixes !== null && (
-            <StatPill
-              label="Prefixes"
-              value={`${item.prefixCount}/${item.maxPrefixes} (${item.openPrefixes} open)`}
-              accent={item.openPrefixes > 0 ? "emerald" : "stone"}
-            />
-          )}
-          {item.openSuffixes !== null && item.maxSuffixes !== null && (
-            <StatPill
-              label="Suffixes"
-              value={`${item.suffixCount}/${item.maxSuffixes} (${item.openSuffixes} open)`}
-              accent={item.openSuffixes > 0 ? "emerald" : "stone"}
-            />
-          )}
+      {keyStats.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-white/10 pt-2 font-mono text-xs">
+          {keyStats.map((st) => (
+            <span key={st.label} className="inline-flex items-baseline gap-1.5">
+              <span className="font-sans text-[11px] text-stone-400">{st.label}</span>
+              <span
+                className={
+                  st.accent === "amber"
+                    ? "font-semibold text-amber-300"
+                    : st.accent === "sky"
+                    ? "font-semibold text-sky-300"
+                    : "font-medium text-stone-200"
+                }
+              >
+                {st.value}
+              </span>
+            </span>
+          ))}
         </div>
       )}
     </div>
-  );
-}
-
-function StatPill({
-  label,
-  value,
-  accent = "stone",
-}: {
-  label: string;
-  value: string;
-  accent?: "stone" | "amber" | "sky" | "emerald";
-}) {
-  const colors = {
-    stone: "bg-stone-900/70 text-stone-200 border-stone-700/60",
-    amber: "bg-amber-950/60 text-amber-200 border-amber-500/30",
-    sky: "bg-sky-950/60 text-sky-200 border-sky-500/30",
-    emerald: "bg-emerald-950/60 text-emerald-200 border-emerald-500/30",
-  };
-  return (
-    <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${colors[accent]}`}>
-      <span className="text-stone-400 font-sans">{label}:</span>
-      <span>{value}</span>
-    </span>
   );
 }

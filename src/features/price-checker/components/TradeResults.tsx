@@ -64,6 +64,7 @@ interface Props {
   onBroadenSearch?: () => void;
   broadening?: boolean;
   compact?: boolean;
+  hideEstimateBanner?: boolean;
 }
 
 export function TradeResults({
@@ -75,6 +76,7 @@ export function TradeResults({
   onBroadenSearch,
   broadening = false,
   compact = false,
+  hideEstimateBanner = false,
 }: Props) {
   const [expandedAll, setExpandedAll] = useState(!compact);
   const [sortBy, setSortBy] = useState<"price" | "match">("price");
@@ -146,72 +148,103 @@ export function TradeResults({
       ? "border-amber-500/40 bg-amber-950/60 text-amber-300"
       : "border-rose-500/40 bg-rose-950/60 text-rose-300";
 
+  const confidenceTextCls =
+    est?.confidence === "high"
+      ? "text-emerald-300"
+      : est?.confidence === "medium"
+      ? "text-amber-300"
+      : "text-rose-300";
+
   return (
     <div className="space-y-3">
-      {/* 3-Tier Selling Price Estimate Banner */}
-      {est && (
-        <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-stone-900/80 to-stone-900/70 px-3.5 py-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-amber-400 shrink-0" />
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-                  Recommended Selling Price
-                </div>
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono text-lg font-bold text-amber-300">
-                    {est.recommendedLabel}
-                  </span>
-                  <span className="text-[11px] text-stone-400">
-                    IQR: <strong className="font-mono text-stone-200">{est.fairRangeLabel}</strong>
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col items-end gap-1">
-              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${confidenceCls}`}>
-                {est.confidence} confidence
+      {/* 3-Tier Selling Price Estimate: Full Banner OR Compact 1-Line Bar */}
+      {est &&
+        (hideEstimateBanner ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border border-stone-800 bg-stone-950/70 px-3 py-1.5 font-mono text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-stone-400">
+              <span>
+                Quick: <strong className="text-emerald-300">{est.quickSellLabel}</strong>
               </span>
-              <span className="font-mono text-[10px] text-stone-500">
-                {est.uniqueSellers} sellers · 1 Div = {est.divineRateUsed} Ex
-                {est.outliersFiltered > 0 ? ` · ${est.outliersFiltered} outlier skipped` : ""}
+              <span className="text-stone-600">·</span>
+              <span>
+                Fair: <strong className="text-amber-300">{est.recommendedLabel}</strong>
+              </span>
+              <span className="text-stone-600">·</span>
+              <span>
+                High: <strong className="text-sky-300">{est.patientSellLabel}</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
+              <span>{est.uniqueSellers} sellers</span>
+              <span className="text-stone-600">·</span>
+              <span className={`font-semibold uppercase ${confidenceTextCls}`}>
+                {est.confidence}
               </span>
             </div>
           </div>
+        ) : (
+          <div className="rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-stone-900/80 to-stone-900/70 px-3.5 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                    Recommended Selling Price
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-mono text-lg font-bold text-amber-300">
+                      {est.recommendedLabel}
+                    </span>
+                    <span className="text-[11px] text-stone-400">
+                      IQR: <strong className="font-mono text-stone-200">{est.fairRangeLabel}</strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
 
-          <div className="grid grid-cols-3 gap-2 border-t border-white/10 pt-2 text-center">
-            <div className="rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-emerald-300 font-semibold">
-                Quick Sell
-              </div>
-              <div className="font-mono text-xs font-bold text-emerald-200">
-                {est.quickSellLabel}
-              </div>
-            </div>
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-amber-300">
-                Fair Market
-              </div>
-              <div className="font-mono text-xs font-bold text-amber-200">
-                {est.recommendedLabel}
+              <div className="flex flex-col items-end gap-1">
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${confidenceCls}`}>
+                  {est.confidence} confidence
+                </span>
+                <span className="font-mono text-[10px] text-stone-500">
+                  {est.uniqueSellers} sellers · 1 Div = {est.divineRateUsed} Ex
+                  {est.outliersFiltered > 0 ? ` · ${est.outliersFiltered} outlier skipped` : ""}
+                </span>
               </div>
             </div>
-            <div className="rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
-              <div className="text-[9px] uppercase tracking-wider text-sky-300">
-                Patient / High Roll
+
+            <div className="grid grid-cols-3 gap-2 border-t border-white/10 pt-2 text-center">
+              <div className="rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2 py-1">
+                <div className="text-[9px] uppercase tracking-wider text-emerald-300 font-semibold">
+                  Quick Sell
+                </div>
+                <div className="font-mono text-xs font-bold text-emerald-200">
+                  {est.quickSellLabel}
+                </div>
               </div>
-              <div className="font-mono text-xs font-bold text-sky-200">
-                {est.patientSellLabel}
+              <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-2 py-1">
+                <div className="text-[9px] uppercase tracking-wider text-amber-300">
+                  Fair Market
+                </div>
+                <div className="font-mono text-xs font-bold text-amber-200">
+                  {est.recommendedLabel}
+                </div>
+              </div>
+              <div className="rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
+                <div className="text-[9px] uppercase tracking-wider text-sky-300">
+                  Patient / High Roll
+                </div>
+                <div className="font-mono text-xs font-bold text-sky-200">
+                  {est.patientSellLabel}
+                </div>
               </div>
             </div>
+
+            {!compact && (
+              <p className="text-[10px] text-stone-400">{est.confidenceReason}</p>
+            )}
           </div>
-
-          {!compact && (
-            <p className="text-[10px] text-stone-400">{est.confidenceReason}</p>
-          )}
-        </div>
-      )}
+        ))}
 
       {/* Market Manipulation / Outlier Filter Alert */}
       {est &&
