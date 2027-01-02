@@ -21,6 +21,7 @@ import { ModPoolExplorer } from "./components/ModPoolExplorer";
 import { MonteCarloView } from "./components/MonteCarloView";
 import { RecommendationsPanel } from "./components/RecommendationsPanel";
 import { RoutePlannerView } from "./components/RoutePlannerView";
+import { TwoModDecisionCard } from "./components/TwoModDecisionCard";
 import type {
   BuildFocusOption,
   CraftingAnalysis,
@@ -81,6 +82,36 @@ Item Level: 82
 +43(41-45)% to Cold Resistance`,
   },
   {
+    label: "2-Mod Magic Keeper (Regal / Essence Wins)",
+    raw: `Item Class: Body Armours
+Rarity: Magic
+Resplendent Expert Robe of the Glacier
+--------
+Energy Shield: 310 (augmented)
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Resplendent" (Tier: 1) }
++112(95-120) to maximum Energy Shield
+{ Suffix Modifier "of the Glacier" (Tier: 1) }
++43(41-45)% to Cold Resistance`,
+  },
+  {
+    label: "2-Mod Magic Filler (Alchemy Wipe Wins)",
+    raw: `Item Class: Body Armours
+Rarity: Magic
+Thorny Expert Robe of the Whelpling
+--------
+Energy Shield: 180
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Thorny" (Tier: 5) }
+6 to 9 Physical Thorns damage
+{ Suffix Modifier "of the Whelpling" (Tier: 7) }
++9(8-12)% to Fire Resistance`,
+  },
+  {
     label: "Rare Boots (Omen of Whittling Target)",
     raw: `Item Class: Boots
 Rarity: Rare
@@ -118,6 +149,11 @@ export function CraftingTab({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const [rightTab, setRightTab] = useState<"pool" | "routes" | "sim" | "mc">("pool");
+  const [simQuickAction, setSimQuickAction] = useState<{
+    nonce: number;
+    actionId: string;
+    essenceName?: string | null;
+  } | null>(null);
   const [routePlan, setRoutePlan] = useState<CraftingRoutePlan | null>(null);
   const [planningRoute, setPlanningRoute] = useState(false);
   const [activeTarget, setActiveTarget] = useState<{
@@ -163,6 +199,7 @@ export function CraftingTab({
   useEffect(() => {
     setRoutePlan(null);
     setActiveTarget(null);
+    setSimQuickAction(null);
     setRightTab("pool");
   }, [item?.id]);
 
@@ -210,6 +247,18 @@ export function CraftingTab({
     },
     [league]
   );
+
+  const handleSimulateStarterOption = (
+    actionId: string,
+    essenceName?: string | null
+  ) => {
+    setRightTab("sim");
+    setSimQuickAction({
+      nonce: Date.now(),
+      actionId,
+      essenceName,
+    });
+  };
 
   const handlePlanAdd = (groupId: string) => {
     if (!item) return;
@@ -405,6 +454,14 @@ export function CraftingTab({
             <div className="lg:col-span-5 space-y-4">
               <ItemHeader item={item} />
 
+              {/* 1-2 Mod Regal vs Alchemy & Starter Upgrade Decision Card */}
+              {analysis?.starterUpgrade && (
+                <TwoModDecisionCard
+                  report={analysis.starterUpgrade}
+                  onSimulateOption={handleSimulateStarterOption}
+                />
+              )}
+
               {/* iLvl Breakpoint Alert Card */}
               {analysis && analysis.canCraft && (
                 <IlvlBreakpointsCard report={analysis.ilvlReport} />
@@ -599,6 +656,7 @@ export function CraftingTab({
                   baseItem={item}
                   league={league}
                   canCraft={analysis.canCraft}
+                  quickAction={simQuickAction}
                 />
               )}
 

@@ -5,6 +5,7 @@ pub mod polish_advisor;
 pub mod recommender;
 pub mod route_solver;
 pub mod simulator;
+pub mod starter_advisor;
 
 pub use mod_pool::{
     get_mod_pool_status, reload_mod_pool, ModGroupDef, ModPoolDataset, ModPoolStatus,
@@ -12,6 +13,7 @@ pub use mod_pool::{
 pub use models::{
     CraftRouteMode, CraftSimAction, CraftSimResponse, CraftingAnalysis, CraftingRoutePlan,
     IlvlBreakpointReport, MissingIlvlBreakpoint, MonteCarloRequest, MonteCarloResult,
+    StarterUpgradeReport, StarterUpgradeVerdict,
 };
 pub use monte_carlo::run_monte_carlo_craft;
 pub use simulator::simulate_craft_step;
@@ -266,6 +268,20 @@ pub fn analyze_item_crafting(
 
     let ilvl_report = build_ilvl_breakpoint_report(&pool, ilvl);
     let polish_report = polish_advisor::build_endgame_polish_report(item, economy, rates);
+    let starter_upgrade = if can_craft {
+        starter_advisor::build_starter_upgrade_report(
+            item,
+            &pool,
+            &occupied,
+            open_prefixes,
+            open_suffixes,
+            &focus_clean,
+            economy,
+            rates,
+        )
+    } else {
+        None
+    };
 
     CraftingAnalysis {
         can_craft,
@@ -285,6 +301,7 @@ pub fn analyze_item_crafting(
         recommendations,
         mod_pool,
         craft_potential: analyze_craft_potential_with_economy(item, Some(rates), Some(economy)),
+        starter_upgrade,
         ilvl_report,
         polish_report,
         build_focus: focus_clean,

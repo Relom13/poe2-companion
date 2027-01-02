@@ -71,6 +71,54 @@ export interface ExistingModAssessment {
   verdictReason: string;
 }
 
+export type StarterUpgradeVerdict =
+  | "augmentFirst"
+  | "regalKeep"
+  | "upgradedRegalKeep"
+  | "greaterEssenceKeep"
+  | "alchemyWipe"
+  | "rareExaltContinue"
+  | "rareCleanThenSlam"
+  | "rareChaosOrFreshBase";
+
+export interface StarterModScore {
+  modId: string;
+  text: string;
+  side?: ModSide | null;
+  tier?: number | null;
+  qualityScore: number;
+  role: "anchor" | "strong" | "usable" | "dead";
+  note: string;
+}
+
+export interface StarterUpgradeOption {
+  id: string;
+  label: string;
+  simActionId?: string | null;
+  simEssenceName?: string | null;
+  recommended: boolean;
+  costExalted: number;
+  costLabel: string;
+  goodOutcomeChancePct: number;
+  resultingState: string;
+  pros: string;
+  riskOrTradeoff: string;
+}
+
+export interface StarterUpgradeReport {
+  itemStage: "magic_0mod" | "magic_1mod" | "magic_2mod" | "rare_2mod" | string;
+  verdict: StarterUpgradeVerdict;
+  badge: string;
+  headline: string;
+  rationale: string;
+  retentionScore: number;
+  alchemyMatchOrBeatPct?: number | null;
+  slamGoodModPct: number;
+  fourModCostComparison?: string | null;
+  evaluatedMods: StarterModScore[];
+  options: StarterUpgradeOption[];
+}
+
 export interface CraftingAnalysis {
   canCraft: boolean;
   craftBlockReason?: string | null;
@@ -89,6 +137,7 @@ export interface CraftingAnalysis {
   recommendations: CraftingRecommendation[];
   modPool: CraftingModGroupView[];
   craftPotential?: CraftPotentialReport | null;
+  starterUpgrade?: StarterUpgradeReport | null;
   ilvlReport: IlvlBreakpointReport;
   polishReport: EndgamePolishReport;
   buildFocus: string;

@@ -15,6 +15,11 @@ interface Props {
   baseItem: ParsedItem;
   league: string;
   canCraft: boolean;
+  quickAction?: {
+    nonce: number;
+    actionId: string;
+    essenceName?: string | null;
+  } | null;
 }
 
 interface SimSnapshot {
@@ -40,7 +45,12 @@ const ESSENCE_TAGS = [
   "the Mind",
 ];
 
-export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
+export function CraftingSimulatorView({
+  baseItem,
+  league,
+  canCraft,
+  quickAction,
+}: Props) {
   const [snapshots, setSnapshots] = useState<SimSnapshot[]>([
     { item: baseItem, totalCostExalted: 0, totalCostLabel: "0 Exalted" },
   ]);
@@ -52,6 +62,45 @@ export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
     setSnapshots([{ item: baseItem, totalCostExalted: 0, totalCostLabel: "0 Exalted" }]);
     setSimError(null);
   }, [baseItem]);
+
+  useEffect(() => {
+    if (!quickAction || !canCraft) return;
+    let cancelled = false;
+    setBusy(true);
+    setSimError(null);
+    api
+      .simulateCraftStep({
+        item: baseItem,
+        league,
+        action: {
+          actionId: quickAction.actionId,
+          essenceName: quickAction.essenceName ?? undefined,
+        },
+        stepIndex: 1,
+        previousTotalCostExalted: 0,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setSnapshots([
+          { item: baseItem, totalCostExalted: 0, totalCostLabel: "0 Exalted" },
+          {
+            item: res.updatedItem,
+            totalCostExalted: res.totalCostExalted,
+            totalCostLabel: res.totalCostLabel,
+            outcome: res.outcome,
+          },
+        ]);
+      })
+      .catch((err) => {
+        if (!cancelled) setSimError(String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quickAction, baseItem, league, canCraft]);
 
   const current = snapshots[snapshots.length - 1];
   const simItem = current.item;
@@ -260,9 +309,15 @@ export function CraftingSimulatorView({ baseItem, league, canCraft }: Props) {
                     disabled={busy || !canCraft || (openP === 0 && openS === 0)}
                     onClick={() => runAction("augment")}
                   />
-                  <SimButton label="Regal Orb" disabled={busy || !canCraft} onClick={() => runAction("regal")} />
+                  <SimButton label="Regal Orb (Keep Mods)" accent="emerald" disabled={busy || !canCraft} onClick={() => runAction("regal")} />
                   <SimButton label="Greater Regal (35+)" accent="amber" disabled={busy || !canCraft} onClick={() => runAction("greater_regal")} />
                   <SimButton label="Perfect Regal (50+)" accent="amber" disabled={busy || !canCraft} onClick={() => runAction("perfect_regal")} />
+                  <SimButton
+                    label="Alchemy (Wipe → 4 Mods)"
+                    accent="rose"
+                    disabled={busy || !canCraft}
+                    onClick={() => runAction("alchemy")}
+                  />
                 </>
               )}
             </div>

@@ -413,12 +413,67 @@ pub fn simulate_craft_step(
             }
             summary = "Upgraded Normal → Magic with 1 modifier.".to_string();
         }
-        "alchemy" => {
-            if next.rarity != ItemRarity::Normal {
-                return Err("Orb of Alchemy requires a Normal item.".to_string());
+        "augment" => {
+            if next.rarity != ItemRarity::Magic {
+                return Err("Orb of Augmentation requires a Magic item.".to_string());
             }
+            if next.open_prefixes.unwrap_or(0) == 0 && next.open_suffixes.unwrap_or(0) == 0 {
+                return Err("Magic item already has 2 modifiers (1 Prefix and 1 Suffix).".to_string());
+            }
+            action_label = "Orb of Augmentation".to_string();
+            materials.push(resolve_material("Orb of Augmentation", 1.0, economy, rates));
+            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, 0, None, false, step_index, 0) {
+                added_mods.push(m);
+                summary = "Added 1 modifier to open Magic slot.".to_string();
+            } else {
+                succeeded = false;
+                summary = "No eligible modifier available for the open Magic slot.".to_string();
+            }
+        }
+        "regal" | "greater_regal" | "perfect_regal" => {
+            if next.rarity != ItemRarity::Magic {
+                return Err("Regal Orb requires a Magic item.".to_string());
+            }
+            let (orb_name, floor) = match action.action_id.as_str() {
+                "greater_regal" => ("Greater Regal Orb", 35u32),
+                "perfect_regal" => ("Perfect Regal Orb", 50u32),
+                _ => ("Regal Orb", 0u32),
+            };
+            action_label = orb_name.to_string();
+            materials.push(resolve_material(orb_name, 1.0, economy, rates));
+            next.rarity = ItemRarity::Rare;
+            recount_slots(&mut next, &pool);
+            if let Some(m) = add_one_mod(&mut rng, &mut next, &pool, None, floor, None, false, step_index, 0) {
+                added_mods.push(m);
+                summary = format!("Upgraded Magic → Rare with {orb_name} (preserved existing mods + added 1).");
+            } else {
+                succeeded = false;
+                summary = format!("Upgraded Magic → Rare with {orb_name}, but no eligible mod could be added.");
+            }
+        }
+        "alchemy" => {
+            if !matches!(next.rarity, ItemRarity::Normal | ItemRarity::Magic) {
+                return Err("Orb of Alchemy requires a Normal or Magic item.".to_string());
+            }
+            let was_magic = next.rarity == ItemRarity::Magic;
             action_label = "Orb of Alchemy".to_string();
             materials.push(resolve_material("Orb of Alchemy", 1.0, economy, rates));
+            if was_magic {
+                let mut kept = Vec::with_capacity(next.modifiers.len());
+                for m in next.modifiers.drain(..) {
+                    if m.is_fractured
+                        || matches!(
+                            m.kind,
+                            ModifierKind::Implicit | ModifierKind::Enchant | ModifierKind::Rune
+                        )
+                    {
+                        kept.push(m);
+                    } else {
+                        removed_mods.push(m.text);
+                    }
+                }
+                next.modifiers = kept;
+            }
             next.rarity = ItemRarity::Rare;
             recount_slots(&mut next, &pool);
             for (i, side) in [
@@ -434,7 +489,15 @@ pub fn simulate_craft_step(
                     added_mods.push(m);
                 }
             }
-            summary = format!("Upgraded Normal → Rare with {} modifiers.", added_mods.len());
+            summary = if was_magic {
+                format!(
+                    "Wiped {} Magic mod(s) and upgraded Magic → Rare with {} fresh modifiers.",
+                    removed_mods.len(),
+                    added_mods.len()
+                )
+            } else {
+                format!("Upgraded Normal → Rare with {} modifiers.", added_mods.len())
+            };
         }
         "essence" | "greater_essence" => {
             if next.rarity != ItemRarity::Magic {

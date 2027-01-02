@@ -102,6 +102,63 @@ pub struct ExistingModAssessment {
     pub verdict_reason: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StarterUpgradeVerdict {
+    AugmentFirst,
+    RegalKeep,
+    UpgradedRegalKeep,
+    GreaterEssenceKeep,
+    AlchemyWipe,
+    RareExaltContinue,
+    RareCleanThenSlam,
+    RareChaosOrFreshBase,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterModScore {
+    pub mod_id: String,
+    pub text: String,
+    pub side: Option<ModSide>,
+    pub tier: Option<u32>,
+    pub quality_score: u8,
+    pub role: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterUpgradeOption {
+    pub id: String,
+    pub label: String,
+    pub sim_action_id: Option<String>,
+    pub sim_essence_name: Option<String>,
+    pub recommended: bool,
+    pub cost_exalted: f64,
+    pub cost_label: String,
+    pub good_outcome_chance_pct: f64,
+    pub resulting_state: String,
+    pub pros: String,
+    pub risk_or_tradeoff: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterUpgradeReport {
+    pub item_stage: String,
+    pub verdict: StarterUpgradeVerdict,
+    pub badge: String,
+    pub headline: String,
+    pub rationale: String,
+    pub retention_score: u8,
+    pub alchemy_match_or_beat_pct: Option<f64>,
+    pub slam_good_mod_pct: f64,
+    pub four_mod_cost_comparison: Option<String>,
+    pub evaluated_mods: Vec<StarterModScore>,
+    pub options: Vec<StarterUpgradeOption>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CraftingAnalysis {
@@ -122,6 +179,7 @@ pub struct CraftingAnalysis {
     pub recommendations: Vec<CraftingRecommendation>,
     pub mod_pool: Vec<CraftingModGroupView>,
     pub craft_potential: Option<CraftPotentialReport>,
+    pub starter_upgrade: Option<StarterUpgradeReport>,
     pub ilvl_report: IlvlBreakpointReport,
     pub polish_report: EndgamePolishReport,
     pub build_focus: String,

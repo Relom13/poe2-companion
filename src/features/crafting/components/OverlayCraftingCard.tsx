@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Hammer, PlusCircle, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Hammer,
+  PlusCircle,
+  Scale,
+  Trash2,
+} from "lucide-react";
 import { api } from "../../../core/bridge/tauriBridge";
 import type { CraftingAnalysis, ParsedItem } from "../../../core/types";
 
@@ -31,12 +38,13 @@ export function OverlayCraftingCard({ item, league, onOpenDashboard }: Props) {
     return null;
   }
 
+  const starter = analysis.starterUpgrade;
   const topAdd = analysis.recommendations.find((r) => r.kind === "add");
   const topRemove = analysis.recommendations.find((r) => r.kind === "remove");
   const topCatalyst = analysis.polishReport.catalysts[0];
   const ilvl = analysis.ilvlReport;
 
-  if (!topAdd && !topRemove && ilvl.verdict === "endgame_ready") {
+  if (!starter && !topAdd && !topRemove && ilvl.verdict === "endgame_ready") {
     return null;
   }
 
@@ -73,6 +81,27 @@ export function OverlayCraftingCard({ item, league, onOpenDashboard }: Props) {
           Full Planner →
         </button>
       </div>
+
+      {starter && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded border px-2 py-1 ${
+            starter.verdict === "alchemyWipe"
+              ? "border-amber-500/40 bg-amber-950/35 text-amber-200"
+              : starter.verdict === "rareChaosOrFreshBase" ||
+                starter.verdict === "rareCleanThenSlam"
+              ? "border-rose-500/40 bg-rose-950/30 text-rose-200"
+              : "border-emerald-500/40 bg-emerald-950/30 text-emerald-200"
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Scale className="h-3 w-3 shrink-0" />
+            <span className="truncate font-semibold">{starter.badge}</span>
+          </div>
+          <span className="shrink-0 font-mono text-[10px] opacity-90">
+            {starter.retentionScore}/100
+          </span>
+        </div>
+      )}
 
       {topAdd && (
         <div className="flex items-center justify-between gap-2 rounded bg-emerald-950/25 px-2 py-1">
