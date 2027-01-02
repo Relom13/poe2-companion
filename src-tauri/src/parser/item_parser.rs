@@ -478,6 +478,22 @@ pub fn extract_canonical_magic_base(raw_single_line: &str) -> Option<String> {
     None
 }
 
+/// Strips PoE 2 drop-prefix words (`"Exceptional "`, `"Superior "`) from a base type
+/// so GGG Trade2 receives the canonical base type (e.g. `"Exceptional Rambler Jacket"` -> `"Rambler Jacket"`).
+pub fn strip_base_type_prefixes(raw: &str) -> &str {
+    let mut s = raw.trim();
+    loop {
+        if let Some(rest) = s.strip_prefix("Exceptional ") {
+            s = rest.trim_start();
+        } else if let Some(rest) = s.strip_prefix("Superior ") {
+            s = rest.trim_start();
+        } else {
+            break;
+        }
+    }
+    s
+}
+
 /// Strips exact Prefix / Suffix modifier names (from `Ctrl+Alt+C` advanced headers)
 /// from a single-line Magic item name to recover the exact Trade2 base type.
 /// Example: `"Humming Masterwork Trap of Pyrotechnics"` with prefix `"Humming"`
@@ -1089,11 +1105,11 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
         }
     }
 
-    // Strip leading "Superior " from base_type on Normal and Unidentified items.
-    if rarity == ItemRarity::Normal || flags.unidentified {
-        if let Some(stripped) = base_type.strip_prefix("Superior ") {
-            base_type = stripped.trim().to_string();
-        }
+    // Strip leading "Exceptional " / "Superior " prefixes from base_type
+    // (e.g. "Exceptional Rambler Jacket" -> "Rambler Jacket").
+    let cleaned_base = strip_base_type_prefixes(&base_type);
+    if cleaned_base != base_type && !cleaned_base.is_empty() {
+        base_type = cleaned_base.to_string();
     }
 
     // For Magic items copied with Ctrl+Alt+C, strip exact Prefix/Suffix mod names from the
@@ -1101,7 +1117,7 @@ pub fn parse_poe2_item(raw_text: &str) -> Option<ParsedItem> {
     if rarity == ItemRarity::Magic
         && has_advanced_mod_info
         && single_line_header
-        && base_type.eq_ignore_ascii_case(&name)
+        && base_type.eq_ignore_ascii_case(strip_base_type_prefixes(&name))
     {
         if let Some(stripped) = strip_magic_affix_names(&base_type, &modifiers) {
             base_type = stripped;
@@ -1597,6 +1613,22 @@ Unidentified"#;
         let unid = parse_poe2_item(unid_raw).expect("should parse superior unidentified item");
         assert!(unid.flags.unidentified);
         assert_eq!(unid.base_type, "Moulded Mitts");
+
+        let exceptional_raw = r#"Item Class: Body Armours
+Rarity: Normal
+Exceptional Rambler Jacket
+--------
+Evasion Rating: 248
+Energy Shield: 76
+--------
+Sockets: S S S
+--------
+Item Level: 80"#;
+        let exceptional =
+            parse_poe2_item(exceptional_raw).expect("should parse exceptional normal item");
+        assert_eq!(exceptional.name, "Exceptional Rambler Jacket");
+        assert_eq!(exceptional.base_type, "Rambler Jacket");
+        assert_eq!(exceptional.sockets_count, 3);
     }
 
     #[test]

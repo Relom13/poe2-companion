@@ -76,8 +76,9 @@ pub(crate) fn build_trade_payload_at_level(
         }
     }
     if let Some(ref bt) = req.base_type {
-        if !bt.trim().is_empty() {
-            query.insert("type".into(), serde_json::json!(bt.trim()));
+        let cleaned = crate::parser::strip_base_type_prefixes(bt);
+        if !cleaned.is_empty() {
+            query.insert("type".into(), serde_json::json!(cleaned));
         }
     }
 
